@@ -1,0 +1,11 @@
+{
+  "name": "9x9",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "stamp": "node scripts/stamp.mjs",
+    "test": "node scripts/stamp.mjs --check && node --test tests/*.test.mjs",
+    "test:ui": "node tests/ui.mjs"
+  }
+}

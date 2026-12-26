@@ -1,0 +1,741 @@
+// Sudoku engine: solver, generator, and a human-style logical solver that both
+// grades puzzles and powers hints. No DOM access, so it runs in the page, in a
+// worker, and under Node for tests.
+
+export const ALL = 0x1ff;
+export const bit = (d) => 1 << (d - 1);
+const POP = new Uint8Array(512);
+for (let i = 1; i < 512; i++) POP[i] = POP[i >> 1] + (i & 1);
+export const popcount = (m) => POP[m];
+export const digitsOf = (m) => {
+  const out = [];
+  for (let d = 1; d <= 9; d++) if (m & bit(d)) out.push(d);
+  return out;
+};
+const lowDigit = (m) => 32 - Math.clz32(m & -m);
+
+export const rowOf = (i) => (i / 9) | 0;
+export const colOf = (i) => i % 9;
+export const boxOf = (i) => ((i / 27) | 0) * 3 + (((i % 9) / 3) | 0);
+export const cellName = (i) => `R${rowOf(i) + 1}C${colOf(i) + 1}`;
+
+export const LEVELS = [
+  { id: 'beginner', name: 'Beginner', level: 1, clues: 45, blurb: 'Lots filled in. A gentle warm-up.' },
+  { id: 'easy', name: 'Easy', level: 1, clues: 36, blurb: 'Singles all the way.' },
+  { id: 'medium', name: 'Medium', level: 2, clues: 28, blurb: 'Needs pairs and pointing.' },
+  { id: 'hard', name: 'Hard', level: 3, clues: 25, blurb: 'Triples and hidden pairs.' },
+  { id: 'expert', name: 'Expert', level: 4, clues: 22, blurb: 'Fish, wings and rectangles.' },
+  { id: 'evil', name: 'Evil', level: 5, clues: 20, blurb: 'Long chains of logic.' },
+  { id: 'nightmare', name: 'Nightmare', level: 6, clues: 20, blurb: 'Beyond every named trick.' },
+];
+export const levelById = (id) => LEVELS.find((l) => l.id === id);
+
+export const VARIANTS = [
+  { id: 'classic', name: 'Classic', blurb: 'Rows, columns and boxes.' },
+  { id: 'diagonal', name: 'Diagonal', blurb: 'Both long diagonals hold 1 to 9 too.' },
+  { id: 'hyper', name: 'Hyper', blurb: 'Four extra shaded boxes hold 1 to 9 too.' },
+];
+
+// ---------------------------------------------------------------- topology
+
+const topoCache = {};
+export function topology(variant = 'classic') {
+  if (topoCache[variant]) return topoCache[variant];
+  const units = [];
+  const add = (type, name, cells) => units.push({ type, name, cells });
+  for (let r = 0; r < 9; r++) add('row', `row ${r + 1}`, Array.from({ length: 9 }, (_, c) => r * 9 + c));
+  for (let c = 0; c < 9; c++) add('col', `column ${c + 1}`, Array.from({ length: 9 }, (_, r) => r * 9 + c));
+  for (let b = 0; b < 9; b++) {
+    const r0 = ((b / 3) | 0) * 3, c0 = (b % 3) * 3;
+    add('box', `box ${b + 1}`, Array.from({ length: 9 }, (_, k) => (r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3)));
+  }
+  if (variant === 'diagonal') {
+    add('diag', 'the falling diagonal', Array.from({ length: 9 }, (_, k) => k * 10));
+    add('diag', 'the rising diagonal', Array.from({ length: 9 }, (_, k) => (8 - k) * 9 + k));
+  }
+  if (variant === 'hyper') {
+    let n = 0;
+    for (const r0 of [1, 5]) for (const c0 of [1, 5]) {
+      add('window', `shaded box ${++n}`, Array.from({ length: 9 }, (_, k) => (r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3)));
+    }
+  }
+  const unitsOf = Array.from({ length: 81 }, () => []);
+  units.forEach((u, ui) => u.cells.forEach((c) => unitsOf[c].push(ui)));
+  const sees = new Uint8Array(81 * 81);
+  const peers = unitsOf.map((us, i) => {
+    const s = new Set();
+    us.forEach((ui) => units[ui].cells.forEach((c) => c !== i && s.add(c)));
+    s.forEach((c) => (sees[i * 81 + c] = 1));
+    return [...s];
+  });
+  return (topoCache[variant] = { variant, units, unitsOf, peers, sees });
+}
+
+// ------------------------------------------------------------------ random
+
+export function makeRng(seed) {
+  let h = 1779033703 ^ String(seed).length;
+  for (const ch of String(seed)) {
+    h = Math.imul(h ^ ch.codePointAt(0), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const shuffle = (arr, rng) => {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = (rng() * (i + 1)) | 0;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+};
+
+// ------------------------------------------------------- brute-force solver
+
+/** Counts solutions up to `limit`. Returns { count, solution }. */
+export function solve(grid, topo, limit = 2, rng = null) {
+  const { units, unitsOf } = topo;
+  const vals = Uint8Array.from(grid);
+  const used = new Uint16Array(units.length);
+  for (let i = 0; i < 81; i++) {
+    if (!vals[i]) continue;
+    const b = bit(vals[i]);
+    for (const u of unitsOf[i]) {
+      if (used[u] & b) return { count: 0, solution: null };
+      used[u] |= b;
+    }
+  }
+  let count = 0, solution = null;
+  const candOf = (i) => {
+    let m = 0;
+    for (const u of unitsOf[i]) m |= used[u];
+    return ALL & ~m;
+  };
+  const rec = () => {
+    let best = -1, bestMask = 0, bestN = 10;
+    for (let i = 0; i < 81; i++) {
+      if (vals[i]) continue;
+      const m = candOf(i), n = POP[m];
+      if (n === 0) return;
+      if (n < bestN) { best = i; bestMask = m; bestN = n; if (n === 1) break; }
+    }
+    if (best < 0) {
+      if (!count++) solution = Array.from(vals);
+      return;
+    }
+    if (bestN > 1) {
+      // No cell is forced, so look for a digit with one home in some unit.
+      outer: for (let u = 0; u < units.length; u++) {
+        let once = 0, twice = 0;
+        for (const c of units[u].cells) {
+          if (vals[c]) continue;
+          const m = candOf(c);
+          twice |= once & m;
+          once |= m;
+        }
+        if ((once | used[u]) !== ALL) return;
+        const single = once & ~twice;
+        if (single) {
+          const b = single & -single;
+          for (const c of units[u].cells) {
+            if (!vals[c] && candOf(c) & b) { best = c; bestMask = b; break outer; }
+          }
+        }
+      }
+    }
+    const ds = digitsOf(bestMask);
+    if (rng) shuffle(ds, rng);
+    for (const d of ds) {
+      const b = bit(d);
+      vals[best] = d;
+      for (const u of unitsOf[best]) used[u] |= b;
+      rec();
+      for (const u of unitsOf[best]) used[u] &= ~b;
+      vals[best] = 0;
+      if (count >= limit) return;
+    }
+  };
+  rec();
+  return { count, solution };
+}
+
+// ---------------------------------------------------------- logical solver
+
+export function candidates(vals, topo) {
+  const cand = new Uint16Array(81);
+  for (let i = 0; i < 81; i++) {
+    if (vals[i]) continue;
+    let m = ALL;
+    for (const p of topo.peers[i]) if (vals[p]) m &= ~bit(vals[p]);
+    cand[i] = m;
+  }
+  return cand;
+}
+
+export function makeState(vals, topo, removed = null) {
+  const cand = candidates(vals, topo);
+  if (removed) for (let i = 0; i < 81; i++) cand[i] &= ~removed[i];
+  return { vals: Uint8Array.from(vals), cand };
+}
+
+function place(st, topo, i, d) {
+  st.vals[i] = d;
+  st.cand[i] = 0;
+  const nb = ~bit(d);
+  for (const p of topo.peers[i]) st.cand[p] &= nb;
+}
+
+export function applyStep(st, topo, step) {
+  if (step.place) place(st, topo, step.place.i, step.place.d);
+  for (const e of step.elim) st.cand[e.i] &= ~bit(e.d);
+}
+
+function* combos(arr, n, start = 0, acc = []) {
+  if (acc.length === n) { yield acc; return; }
+  for (let i = start; i <= arr.length - (n - acc.length); i++) {
+    acc.push(arr[i]);
+    yield* combos(arr, n, i + 1, acc);
+    acc.pop();
+  }
+}
+
+const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+const names = (cells) => list(cells.map(cellName));
+
+/** Every cell holding candidate d that sees all of `cells` (and isn't in `skip`). */
+function seenByAll(st, topo, cells, d, skip = cells) {
+  const out = [], b = bit(d);
+  for (const p of topo.peers[cells[0]]) {
+    if (!(st.cand[p] & b) || skip.includes(p)) continue;
+    if (cells.every((c) => topo.sees[p * 81 + c])) out.push({ i: p, d });
+  }
+  return out;
+}
+
+function strongLinks(st, topo, d) {
+  const b = bit(d), out = [], seen = new Set();
+  topo.units.forEach((u, ui) => {
+    const cs = u.cells.filter((c) => st.cand[c] & b);
+    if (cs.length !== 2) return;
+    const key = cs[0] * 81 + cs[1];
+    if (seen.has(key) || seen.has(cs[1] * 81 + cs[0])) return;
+    seen.add(key);
+    out.push({ a: cs[0], b: cs[1], ui });
+  });
+  return out;
+}
+
+const bivalues = (st) => {
+  const out = [];
+  for (let i = 0; i < 81; i++) if (POP[st.cand[i]] === 2) out.push(i);
+  return out;
+};
+
+function fullHouse(st, topo) {
+  for (let ui = 0; ui < topo.units.length; ui++) {
+    const e = topo.units[ui].cells.filter((c) => !st.vals[c]);
+    if (e.length !== 1 || !st.cand[e[0]]) continue;
+    const d = lowDigit(st.cand[e[0]]);
+    return { place: { i: e[0], d }, elim: [], cells: e, units: [ui],
+      text: () => `${cellName(e[0])} is the only gap left in ${topo.units[ui].name}, so it takes the missing ${d}.` };
+  }
+}
+
+const hiddenSingle = (types) => (st, topo) => {
+  for (let ui = 0; ui < topo.units.length; ui++) {
+    const u = topo.units[ui];
+    if ((u.type === 'box') !== (types === 'box')) continue;
+    let once = 0, twice = 0;
+    for (const c of u.cells) { twice |= once & st.cand[c]; once |= st.cand[c]; }
+    const single = once & ~twice;
+    if (!single) continue;
+    const d = lowDigit(single), i = u.cells.find((c) => st.cand[c] & bit(d));
+    return { place: { i, d }, elim: [], cells: [i], units: [ui],
+      text: () => `Every other cell in ${u.name} is blocked for ${d}, so the ${d} has to go in ${cellName(i)}.` };
+  }
+};
+
+function nakedSingle(st) {
+  for (let i = 0; i < 81; i++) {
+    if (POP[st.cand[i]] !== 1) continue;
+    const d = lowDigit(st.cand[i]);
+    return { place: { i, d }, elim: [], cells: [i], units: [],
+      text: () => `Every number except ${d} is ruled out for ${cellName(i)}, so ${d} is the only one that fits.` };
+  }
+}
+
+const locked = (fromBox) => (st, topo) => {
+  const { units, unitsOf } = topo;
+  for (let ui = 0; ui < units.length; ui++) {
+    if ((units[ui].type === 'box') !== fromBox) continue;
+    for (let d = 1; d <= 9; d++) {
+      const b = bit(d), cs = units[ui].cells.filter((c) => st.cand[c] & b);
+      if (cs.length < 2 || cs.length > 3) continue;
+      for (const vi of unitsOf[cs[0]]) {
+        if (vi === ui || !cs.every((c) => unitsOf[c].includes(vi))) continue;
+        const elim = units[vi].cells.filter((c) => st.cand[c] & b && !cs.includes(c)).map((i) => ({ i, d }));
+        if (!elim.length) continue;
+        return { elim, cells: cs, digits: [d], units: [ui, vi],
+          text: () => `In ${units[ui].name}, the ${d} can only go in ${names(cs)}. Those cells all sit in ${units[vi].name} as well, so no other cell in ${units[vi].name} can be ${d}.` };
+      }
+    }
+  }
+};
+
+const nakedSubset = (n) => (st, topo) => {
+  for (let ui = 0; ui < topo.units.length; ui++) {
+    const pool = topo.units[ui].cells.filter((c) => st.cand[c] && POP[st.cand[c]] <= n);
+    if (pool.length < n) continue;
+    for (const combo of combos(pool, n)) {
+      let m = 0;
+      for (const c of combo) m |= st.cand[c];
+      if (POP[m] !== n) continue;
+      const cs = [...combo], ds = digitsOf(m), elim = [];
+      for (const d of ds) elim.push(...seenByAll(st, topo, cs.filter((c) => st.cand[c] & bit(d)), d, cs));
+      if (!elim.length) continue;
+      return { elim, cells: cs, digits: ds, units: [ui],
+        text: () => `${names(cs)} have only ${list(ds)} between them. Those ${n} numbers must fill those ${n} cells, so they can come out of every other cell that sees them.` };
+    }
+  }
+};
+
+const hiddenSubset = (n) => (st, topo) => {
+  for (let ui = 0; ui < topo.units.length; ui++) {
+    const cells = topo.units[ui].cells, where = [], pool = [];
+    for (let d = 1; d <= 9; d++) {
+      let m = 0;
+      for (let k = 0; k < 9; k++) if (st.cand[cells[k]] & bit(d)) m |= 1 << k;
+      where[d] = m;
+      if (m && POP[m] <= n) pool.push(d);
+    }
+    if (pool.length < n) continue;
+    for (const combo of combos(pool, n)) {
+      let m = 0;
+      for (const d of combo) m |= where[d];
+      if (POP[m] !== n) continue;
+      const ds = [...combo], cs = cells.filter((_, k) => m & (1 << k)), elim = [];
+      for (const i of cs) for (const d of digitsOf(st.cand[i])) if (!ds.includes(d)) elim.push({ i, d });
+      if (!elim.length) continue;
+      return { elim, cells: cs, digits: ds, units: [ui],
+        text: () => `In ${topo.units[ui].name}, ${list(ds)} can only go in ${names(cs)}. That uses those cells up, so nothing else can go in them.` };
+    }
+  }
+};
+
+const fish = (n) => (st) => {
+  for (let d = 1; d <= 9; d++) for (const byRow of [true, false]) {
+    const at = (line, k) => (byRow ? line * 9 + k : k * 9 + line);
+    const lines = [], masks = [];
+    for (let l = 0; l < 9; l++) {
+      let m = 0;
+      for (let k = 0; k < 9; k++) if (st.cand[at(l, k)] & bit(d)) m |= 1 << k;
+      masks[l] = m;
+      if (POP[m] >= 2 && POP[m] <= n) lines.push(l);
+    }
+    for (const combo of combos(lines, n)) {
+      let m = 0;
+      for (const l of combo) m |= masks[l];
+      if (POP[m] !== n) continue;
+      const ls = [...combo], cells = [], elim = [];
+      for (let k = 0; k < 9; k++) if (m & (1 << k)) for (let l = 0; l < 9; l++) {
+        const i = at(l, k);
+        if (!(st.cand[i] & bit(d))) continue;
+        if (ls.includes(l)) cells.push(i); else elim.push({ i, d });
+      }
+      if (!elim.length) continue;
+      const cross = digitsOf(m), A = byRow ? 'rows' : 'columns', B = byRow ? 'columns' : 'rows';
+      return { elim, cells, digits: [d],
+        units: [...ls.map((l) => (byRow ? l : 9 + l)), ...cross.map((k) => (byRow ? 9 + k - 1 : k - 1))],
+        text: () => `In ${A} ${list(ls.map((l) => l + 1))}, ${d} only fits in ${B} ${list(cross)}. Those ${A} use up the ${d} in each of those ${B}, so ${d} can go from the rest of them.` };
+    }
+  }
+};
+
+function turbot(st, topo) {
+  for (let d = 1; d <= 9; d++) {
+    const links = strongLinks(st, topo, d);
+    for (let x = 0; x < links.length; x++) for (let y = x + 1; y < links.length; y++) {
+      const L = links[x], M = links[y];
+      if (L.a === M.a || L.a === M.b || L.b === M.a || L.b === M.b) continue;
+      for (const [e1, m1] of [[L.a, L.b], [L.b, L.a]]) for (const [e2, m2] of [[M.a, M.b], [M.b, M.a]]) {
+        if (!topo.sees[m1 * 81 + m2]) continue;
+        const elim = seenByAll(st, topo, [e1, e2], d, [e1, e2, m1, m2]);
+        if (!elim.length) continue;
+        const t1 = topo.units[L.ui].type, t2 = topo.units[M.ui].type;
+        const name = t1 === t2 && t1 !== 'box' ? 'Skyscraper'
+          : (t1 === 'row' && t2 === 'col') || (t1 === 'col' && t2 === 'row') ? 'Two-string kite' : 'Turbot fish';
+        return { name, elim, cells: [e1, m1, m2, e2], digits: [d], units: [L.ui, M.ui],
+          links: [[e1, d], [m1, d], [m2, d], [e2, d]],
+          text: () => `${topo.units[L.ui].name} and ${topo.units[M.ui].name} each have two places for ${d}. ${cellName(m1)} and ${cellName(m2)} see each other, so they can't both be ${d}. That means at least one of ${names([e1, e2])} is ${d}, and any cell seeing both can't be.` };
+      }
+    }
+  }
+}
+
+function xyWing(st, topo) {
+  const bi = bivalues(st);
+  for (const p of bi) {
+    const near = bi.filter((c) => topo.sees[p * 81 + c] && POP[st.cand[c] & st.cand[p]] === 1);
+    for (const [a, b] of combos(near, 2)) {
+      const ma = st.cand[a], mb = st.cand[b], mp = st.cand[p], z = ma & mb & ~mp;
+      if (POP[z] !== 1 || (ma & mp) === (mb & mp)) continue;
+      const d = lowDigit(z), elim = seenByAll(st, topo, [a, b], d, [a, b, p]);
+      if (!elim.length) continue;
+      const da = lowDigit(ma & mp), db = lowDigit(mb & mp);
+      return { elim, cells: [p, a, b], digits: [d], units: [],
+        text: () => `${cellName(p)} is ${da} or ${db}. If it's ${da}, ${cellName(a)} becomes ${d}. If it's ${db}, ${cellName(b)} becomes ${d}. One of them is ${d} either way, so cells that see both can't be.` };
+    }
+  }
+}
+
+function xyzWing(st, topo) {
+  const bi = bivalues(st);
+  for (let p = 0; p < 81; p++) {
+    const mp = st.cand[p];
+    if (POP[mp] !== 3) continue;
+    const near = bi.filter((c) => topo.sees[p * 81 + c] && (st.cand[c] & ~mp) === 0);
+    for (const [a, b] of combos(near, 2)) {
+      const z = st.cand[a] & st.cand[b];
+      if (POP[z] !== 1) continue;
+      const d = lowDigit(z), elim = seenByAll(st, topo, [p, a, b], d);
+      if (!elim.length) continue;
+      return { elim, cells: [p, a, b], digits: [d], units: [],
+        text: () => `Whatever ${cellName(p)} turns out to be, one of ${names([p, a, b])} must be ${d}. Any cell that sees all three can't be ${d}.` };
+    }
+  }
+}
+
+function wWing(st, topo) {
+  const bi = bivalues(st);
+  const linkCache = {};
+  for (let x = 0; x < bi.length; x++) for (let y = x + 1; y < bi.length; y++) {
+    const a = bi[x], b = bi[y];
+    if (st.cand[a] !== st.cand[b] || topo.sees[a * 81 + b]) continue;
+    const ds = digitsOf(st.cand[a]);
+    for (const [w, z] of [[ds[0], ds[1]], [ds[1], ds[0]]]) {
+      const elim = seenByAll(st, topo, [a, b], z);
+      if (!elim.length) continue;
+      for (const L of (linkCache[w] ||= strongLinks(st, topo, w))) for (const [p, q] of [[L.a, L.b], [L.b, L.a]]) {
+        if ([p, q].includes(a) || [p, q].includes(b)) continue;
+        if (!topo.sees[a * 81 + p] || !topo.sees[b * 81 + q]) continue;
+        const el = elim.filter((e) => e.i !== p && e.i !== q);
+        if (!el.length) continue;
+        return { elim: el, cells: [a, p, q, b], digits: [w, z], units: [L.ui],
+          links: [[a, w], [p, w], [q, w], [b, w]],
+          text: () => `${names([a, b])} are both ${ds[0]} or ${ds[1]}. In ${topo.units[L.ui].name}, ${w} goes in ${cellName(p)} or ${cellName(q)}, which stops one of the pair being ${w}. So at least one of them is ${z}, and cells seeing both can't be.` };
+      }
+    }
+  }
+}
+
+function uniqueRectangle(st, topo) {
+  if (topo.variant !== 'classic') return;
+  for (let r1 = 0; r1 < 8; r1++) for (let r2 = r1 + 1; r2 < 9; r2++) for (let c1 = 0; c1 < 8; c1++) for (let c2 = c1 + 1; c2 < 9; c2++) {
+    const sameBand = ((r1 / 3) | 0) === ((r2 / 3) | 0), sameStack = ((c1 / 3) | 0) === ((c2 / 3) | 0);
+    if (sameBand === sameStack) continue;
+    const cs = [r1 * 9 + c1, r1 * 9 + c2, r2 * 9 + c1, r2 * 9 + c2];
+    const two = cs.filter((c) => POP[st.cand[c]] === 2);
+    if (two.length !== 3) continue;
+    const m = st.cand[two[0]];
+    if (!two.every((c) => st.cand[c] === m)) continue;
+    const odd = cs.find((c) => !two.includes(c));
+    if ((st.cand[odd] & m) !== m || st.cand[odd] === m) continue;
+    const ds = digitsOf(m);
+    return { elim: ds.map((d) => ({ i: odd, d })), cells: cs, digits: ds, units: [],
+      text: () => `If ${cellName(odd)} were ${ds[0]} or ${ds[1]}, these four cells could be swapped around and the puzzle would have two answers. A proper sudoku has one, so ${cellName(odd)} is neither.` };
+  }
+}
+
+function bugPlusOne(st, topo) {
+  if (topo.variant !== 'classic') return;
+  let odd = -1;
+  for (let i = 0; i < 81; i++) {
+    const n = POP[st.cand[i]];
+    if (n === 0 || n === 2) continue;
+    if (n !== 3 || odd >= 0) return;
+    odd = i;
+  }
+  if (odd < 0) return;
+  const extra = digitsOf(st.cand[odd]).filter((d) =>
+    topo.unitsOf[odd].every((ui) => topo.units[ui].cells.filter((c) => st.cand[c] & bit(d)).length === 3));
+  if (extra.length !== 1) return;
+  const d = extra[0];
+  return { place: { i: odd, d }, elim: [], cells: [odd], units: [],
+    text: () => `Every unsolved cell has two options except ${cellName(odd)}, which has three. Without the ${d} there, the puzzle would have two answers, so ${cellName(odd)} must be ${d}.` };
+}
+
+function colouring(st, topo) {
+  for (let d = 1; d <= 9; d++) {
+    const adj = new Map();
+    for (const { a, b } of strongLinks(st, topo, d)) {
+      if (!adj.has(a)) adj.set(a, []);
+      if (!adj.has(b)) adj.set(b, []);
+      adj.get(a).push(b); adj.get(b).push(a);
+    }
+    const done = new Set();
+    for (const s of adj.keys()) {
+      if (done.has(s)) continue;
+      const side = [[s], []], q = [[s, 0]];
+      done.add(s);
+      while (q.length) {
+        const [c, k] = q.shift();
+        for (const n of adj.get(c)) if (!done.has(n)) { done.add(n); side[1 - k].push(n); q.push([n, 1 - k]); }
+      }
+      if (side[0].length + side[1].length < 4) continue;
+      const all = [...side[0], ...side[1]];
+      const base = { cells: side[0], cells2: side[1], digits: [d], units: [] };
+      for (const k of [0, 1]) for (const [a, b] of combos(side[k], 2)) {
+        if (!topo.sees[a * 81 + b]) continue;
+        return { ...base, elim: side[k].map((i) => ({ i, d })),
+          text: () => `Linking the cells where ${d} has two homes splits them into two sets, and one whole set must be true. ${names([a, b])} are in the same set but see each other, so that set is false.` };
+      }
+      const elim = [];
+      for (let i = 0; i < 81; i++) {
+        if (!(st.cand[i] & bit(d)) || all.includes(i)) continue;
+        if (side[0].some((c) => topo.sees[i * 81 + c]) && side[1].some((c) => topo.sees[i * 81 + c])) elim.push({ i, d });
+      }
+      if (elim.length) return { ...base, elim,
+        text: () => `Linking the cells where ${d} has two homes splits them into two sets, and one whole set must be true. ${names(elim.map((e) => e.i))} ${elim.length > 1 ? 'each see' : 'sees'} a cell from both sets, so ${d} can't go there.` };
+    }
+  }
+}
+
+/** Alternating inference chains, covering X-chains and XY-chains. Shortest wins. */
+function chain(st, topo) {
+  const { units, unitsOf, peers, sees } = topo;
+  const has = (i, d) => st.cand[i] & bit(d);
+  const strong = new Map();
+  const nodes = [];
+  for (let i = 0; i < 81; i++) for (const d of digitsOf(st.cand[i])) nodes.push(i * 10 + d);
+  for (const n of nodes) {
+    const i = (n / 10) | 0, d = n % 10, s = new Set();
+    if (POP[st.cand[i]] === 2) s.add(i * 10 + digitsOf(st.cand[i] & ~bit(d))[0]);
+    for (const ui of unitsOf[i]) {
+      let other = -1, cnt = 0;
+      for (const c of units[ui].cells) if (c !== i && has(c, d)) { other = c; cnt++; }
+      if (cnt === 1) s.add(other * 10 + d);
+    }
+    strong.set(n, [...s]);
+  }
+  let best = null, bestLen = 99;
+  for (const A of nodes) {
+    if (!strong.get(A).length) continue;
+    const ai = (A / 10) | 0, ad = A % 10;
+    const on = new Map(), off = new Map([[A, -1]]);
+    let frontier = [A];
+    for (let len = 2; frontier.length && len < bestLen; len += 2) {
+      const lit = [], next = [];
+      for (const x of frontier) for (const y of strong.get(x)) if (!on.has(y)) { on.set(y, x); lit.push(y); }
+      for (const y of lit) {
+        const yi = (y / 10) | 0, yd = y % 10;
+        let elim = [], put = null;
+        if (y === A) put = { i: ai, d: ad };
+        else if (len >= 4) {
+          if (yi === ai) elim = digitsOf(st.cand[ai]).filter((d) => d !== ad && d !== yd).map((d) => ({ i: ai, d }));
+          else if (yd === ad) elim = seenByAll(st, topo, [ai, yi], ad);
+          else if (sees[ai * 81 + yi]) {
+            if (has(ai, yd)) elim.push({ i: ai, d: yd });
+            if (has(yi, ad)) elim.push({ i: yi, d: ad });
+          }
+        }
+        if ((put || elim.length) && len < bestLen) {
+          const path = [y];
+          let cur = y, isOn = true;
+          while (!(cur === A && !isOn)) {
+            cur = isOn ? on.get(cur) : off.get(cur);
+            isOn = !isOn;
+            path.unshift(cur);
+          }
+          best = { path, elim, put };
+          bestLen = len;
+        }
+      }
+      if (bestLen <= len) break;
+      for (const y of lit) {
+        const yi = (y / 10) | 0, yd = y % 10;
+        const weak = (w) => { if (!off.has(w)) { off.set(w, y); next.push(w); } };
+        for (const d of digitsOf(st.cand[yi])) if (d !== yd) weak(yi * 10 + d);
+        for (const p of peers[yi]) if (has(p, yd)) weak(p * 10 + yd);
+      }
+      frontier = next;
+    }
+  }
+  if (!best) return;
+  const links = best.path.map((n) => [(n / 10) | 0, n % 10]);
+  const oneDigit = links.every(([, d]) => d === links[0][1]);
+  const xy = links.every(([i], k) => k % 2 === 0 || links[k - 1][0] === i);
+  const say = ([i, d], k) => `${cellName(i)} ${k % 2 ? 'is' : 'is not'} ${d}`;
+  const [first, last] = [links[0], links[links.length - 1]];
+  return {
+    name: oneDigit ? 'X-chain' : xy ? 'XY-chain' : 'Alternating chain',
+    place: best.put, elim: best.elim, links, units: [],
+    cells: [...new Set(links.map((l) => l[0]))], digits: [...new Set(links.map((l) => l[1]))],
+    text: () => `Suppose ${say(first, 0)}. Then ${links.slice(1).map((l, k) => say(l, k + 1)).join(', so ')}. ` +
+      (best.put ? `That contradicts where we started, so ${cellName(best.put.i)} must be ${best.put.d}.`
+        : `So either ${cellName(first[0])} is ${first[1]} or ${cellName(last[0])} is ${last[1]}, and anything that clashes with both can go.`),
+  };
+}
+
+/** Assume a candidate, follow forced singles, and look for a contradiction. */
+function contradiction(st, topo) {
+  let best = null;
+  for (let i = 0; i < 81; i++) for (const d of digitsOf(st.cand[i])) {
+    const t = { vals: st.vals.slice(), cand: st.cand.slice() };
+    place(t, topo, i, d);
+    for (let n = 1; n < (best ? best.n : 60); n++) {
+      let bad = null, move = null;
+      for (let c = 0; c < 81 && !bad; c++) {
+        if (t.vals[c]) continue;
+        if (!t.cand[c]) bad = `${cellName(c)} has nothing left that fits`;
+        else if (!move && POP[t.cand[c]] === 1) move = [c, lowDigit(t.cand[c])];
+      }
+      for (let ui = 0; ui < topo.units.length && !bad; ui++) {
+        let once = 0, twice = 0, placed = 0;
+        for (const c of topo.units[ui].cells) {
+          if (t.vals[c]) placed |= bit(t.vals[c]);
+          twice |= once & t.cand[c];
+          once |= t.cand[c];
+        }
+        const missing = ALL & ~(once | placed);
+        if (missing) bad = `${topo.units[ui].name} has nowhere for ${lowDigit(missing)}`;
+        else if (!move && once & ~twice) {
+          const hd = lowDigit(once & ~twice);
+          move = [topo.units[ui].cells.find((c) => t.cand[c] & bit(hd)), hd];
+        }
+      }
+      if (bad) { best = { i, d, n, bad }; break; }
+      if (!move) break;
+      place(t, topo, ...move);
+    }
+  }
+  if (!best) return;
+  const { i, d, n, bad } = best;
+  return { elim: [{ i, d }], cells: [i], digits: [d], units: [],
+    text: () => `Try ${d} in ${cellName(i)} and follow the forced moves. After ${n} of them, ${bad}. So ${cellName(i)} can't be ${d}.` };
+}
+
+// Ordered easiest first. `level` decides difficulty.
+export const TECHNIQUES = [
+  { key: 'fullHouse', name: 'Last gap', level: 1, find: fullHouse },
+  { key: 'hiddenSingleBox', name: 'Hidden single', level: 1, find: hiddenSingle('box') },
+  { key: 'hiddenSingle', name: 'Hidden single', level: 1, find: hiddenSingle('line') },
+  { key: 'nakedSingle', name: 'Naked single', level: 1, find: nakedSingle },
+  { key: 'pointing', name: 'Pointing', level: 2, find: locked(true) },
+  { key: 'claiming', name: 'Claiming', level: 2, find: locked(false) },
+  { key: 'nakedPair', name: 'Naked pair', level: 2, find: nakedSubset(2) },
+  { key: 'hiddenPair', name: 'Hidden pair', level: 3, find: hiddenSubset(2) },
+  { key: 'nakedTriple', name: 'Naked triple', level: 3, find: nakedSubset(3) },
+  { key: 'hiddenTriple', name: 'Hidden triple', level: 3, find: hiddenSubset(3) },
+  { key: 'nakedQuad', name: 'Naked quad', level: 3, find: nakedSubset(4) },
+  { key: 'hiddenQuad', name: 'Hidden quad', level: 3, find: hiddenSubset(4) },
+  { key: 'xWing', name: 'X-wing', level: 4, find: fish(2) },
+  { key: 'turbot', name: 'Skyscraper and kite', level: 4, find: turbot },
+  { key: 'xyWing', name: 'XY-wing', level: 4, find: xyWing },
+  { key: 'uniqueRectangle', name: 'Unique rectangle', level: 4, find: uniqueRectangle },
+  { key: 'xyzWing', name: 'XYZ-wing', level: 4, find: xyzWing },
+  { key: 'wWing', name: 'W-wing', level: 4, find: wWing },
+  { key: 'swordfish', name: 'Swordfish', level: 4, find: fish(3) },
+  { key: 'colouring', name: 'Simple colouring', level: 4, find: colouring },
+  { key: 'bug', name: 'BUG+1', level: 4, find: bugPlusOne },
+  { key: 'jellyfish', name: 'Jellyfish', level: 5, find: fish(4) },
+  { key: 'chain', name: 'Chain', level: 5, find: chain },
+  { key: 'contradiction', name: 'Contradiction', level: 6, find: contradiction },
+];
+
+/** The easiest logical move available, or null if none of the techniques bite. */
+export function nextStep(st, topo, maxLevel = 6) {
+  for (const t of TECHNIQUES) {
+    if (t.level > maxLevel) break;
+    const s = t.find(st, topo);
+    if (s) return { place: null, digits: [], ...s, key: t.key, name: s.name || t.name, level: t.level };
+  }
+  return null;
+}
+
+/** Solves by logic alone. Returns null if it gets stuck at or below maxLevel. */
+export function grade(grid, topo, maxLevel = 6) {
+  const st = makeState(grid, topo), techs = {};
+  let left = 0, level = 1;
+  for (let i = 0; i < 81; i++) if (!st.vals[i]) left++;
+  while (left) {
+    const s = nextStep(st, topo, maxLevel);
+    if (!s) return null;
+    applyStep(st, topo, s);
+    if (s.place) left--;
+    techs[s.key] = (techs[s.key] || 0) + 1;
+    level = Math.max(level, s.level);
+  }
+  return { level, techs };
+}
+
+// --------------------------------------------------------------- generator
+
+function dig(solution, topo, minClues, rng) {
+  const g = solution.slice();
+  let clues = 81;
+  // Rotationally symmetric, like printed puzzles.
+  for (const i of shuffle(Array.from({ length: 41 }, (_, k) => k), rng)) {
+    const pair = i === 40 ? [40] : [i, 80 - i];
+    if (clues - pair.length < minClues) continue;
+    const keep = pair.map((c) => g[c]);
+    pair.forEach((c) => (g[c] = 0));
+    if (solve(g, topo, 2).count === 1) clues -= pair.length;
+    else pair.forEach((c, k) => (g[c] = keep[k]));
+  }
+  return g;
+}
+
+/** Deterministic for a given seed, so a daily puzzle is the same everywhere. */
+export function generate({ variant = 'classic', diff = 'easy', seed = `${Date.now()}${Math.random()}`, attempts = 3000 }) {
+  const topo = topology(variant), rng = makeRng(seed), want = levelById(diff);
+  let fallback = null;
+  for (let n = 1; n <= attempts; n++) {
+    const { solution } = solve(new Array(81).fill(0), topo, 1, rng);
+    const given = dig(solution, topo, want.clues, rng);
+    const g = grade(given, topo, want.level);
+    if (!g) continue;
+    const out = { variant, diff, given: given.join(''), solution: solution.join(''), techs: g.techs, level: g.level, attempts: n };
+    if (g.level === want.level) return out;
+    if (!fallback || g.level > fallback.level) fallback = out;
+  }
+  return fallback;
+}
+
+/** Finds a puzzle that needs one technique and winds it forward to that moment. */
+export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, attempts = 1500 }) {
+  const topo = topology('classic'), rng = makeRng(seed);
+  const want = TECHNIQUES.find((t) => t.key === key);
+  for (let n = 1; n <= attempts; n++) {
+    const { solution } = solve(new Array(81).fill(0), topo, 1, rng);
+    const given = dig(solution, topo, want.level === 1 ? 34 : 22, rng);
+    const st = makeState(given, topo), removed = new Uint16Array(81);
+    for (;;) {
+      const s = nextStep(st, topo, want.level);
+      if (!s) break;
+      if (s.key === key) {
+        return { variant: 'classic', diff: LEVELS.find((l) => l.level === want.level).id, given: given.join(''),
+          solution: solution.join(''), values: Array.from(st.vals), removed: Array.from(removed), practice: key };
+      }
+      applyStep(st, topo, s);
+      for (const e of s.elim) removed[e.i] |= bit(e.d);
+    }
+  }
+  return null;
+}
+
+/** Checks a puzzle someone typed in or was sent. */
+export function inspect(grid, variant = 'classic') {
+  const topo = topology(variant), clues = grid.filter(Boolean).length;
+  if (clues < 12) return { ok: false, why: 'few' };
+  const { count, solution } = solve(grid, topo, 2);
+  if (count !== 1) return { ok: false, why: count ? 'many' : 'none' };
+  const g = grade(grid, topo);
+  const level = g ? g.level : 6;
+  const diff = level === 1 ? (clues >= 42 ? 'beginner' : 'easy') : LEVELS.find((l) => l.level === level).id;
+  return { ok: true, solution, diff, level };
+}
