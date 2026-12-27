@@ -184,6 +184,21 @@ const groups = {
     await step('other games are calmer', async () => { await start('beginner'); assert.ok(await moving() > 20); await fill(await game()); assert.equal(await page.locator('.show').count(), 0); await page.locator('.result').waitFor(); await act('quit').tap(); });
     await step('with animations off, nothing moves', async () => { await page.evaluate(() => { localStorage['9x9:settings'] = JSON.stringify({ motion: false }); }); await page.reload(); await daily('hard'); assert.equal(await moving(), 0); await fill(await game()); await page.locator('.result').waitFor({ timeout: 700 }); assert.equal(await page.locator('.show').count(), 0); });
   },
+  result: async ({ page, act, at, daily, start, fill, game, shot, step }) => {
+    const mock = () => page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; });
+    const share = async () => { await page.evaluate(() => { window.shared = null; }); await act('shareResult').tap(); return (await page.evaluate(() => window.shared)).text; };
+    for (const [name, go, sign] of [['a daily', () => daily('beginner'), /9×9 Daily/], ['another game', () => start('beginner'), /Can you beat that/]]) await step(`${name} can be watched back and then shared`, async () => {
+      await mock(); await go(); await fill(await game(), 3); await page.waitForTimeout(100); await fill(await game()); await page.locator('.result').waitFor(); const text = await share(); assert.match(text, sign); assert.match(text, /🟩/);
+      const body = await page.locator('.result').textContent();
+      const back = async () => { await page.locator('.result').waitFor(); await page.waitForTimeout(100); assert.equal(await page.locator('.result').textContent(), body); assert.equal(await share(), text); assert.equal(await page.locator('.cell b').count(), 81); };
+      await act('replay').tap(); await page.locator('#film').waitFor(); await act('leave').tap(); await back(); // the arrow, part way through
+      await act('replay').tap(); await page.locator('#film').waitFor(); await page.goBack(); await back(); // the phone's own back gesture
+      await act('replay').tap(); const t = await page.locator('#track').boundingBox(); await page.mouse.click(t.x + t.width - 1, t.y + t.height / 2); await page.locator('#film-say button').waitFor(); await shot('replay-end'); await page.locator('#film-say button').tap(); await back(); // the button at the end
+      await page.touchscreen.tap(195, 12); assert.equal(await page.locator('#sheet:visible').count(), 0); assert.equal(await page.locator('.tools:visible').count(), 0); await shot('finished'); await page.locator('#to-result').tap(); await back(); // closed by tapping outside
+      await act('quit').tap(); await page.locator('#tabs [data-v=home]').tap(); });
+    await step('starting again doesn’t show the old result', async () => { await start('beginner'); await fill(await game()); await page.locator('.result').waitFor(); await page.touchscreen.tap(195, 12); await act('menu').tap(); await act('askRestart').tap(); await page.locator('#yes').tap(); assert.equal(await page.locator('#to-result:visible').count(), 0); assert.ok(await page.locator('.tools').isVisible()); await act('leave').tap(); });
+    await step('from Stats, a replay still goes back to Stats', async () => { await page.locator('#tabs [data-v=stats]').tap(); await act('replay').tap(); await page.locator('#film').waitFor(); await act('leave').tap(); await page.locator('#tabs [data-v=stats][aria-current]').waitFor(); assert.equal(await page.locator('#sheet:visible').count(), 0); });
+  },
   killer: async ({ page, act, at, key, game, start, fill, shot, step }) => {
     const g = await start('easy', 'killer');
     await step('cages cover the board and the header explains the selected one', async () => { assert.equal(await page.locator('.lines .cage').count(), g.cages.length); assert.equal(await page.locator('.sum').count(), g.cages.length); const c = g.cages.find((x) => x.cells.every((i) => g.given[i] === '0')) || g.cages[0]; await at(c.cells[0]).tap(); assert.match(await page.locator('#sub').textContent(), new RegExp(`^Cage of ${c.sum}`)); assert.equal(await page.locator('.cage.hot').count(), 1); });
@@ -232,7 +247,7 @@ const groups = {
       assert.equal(await page.locator('.track .slow').count(), 1); await page.clock.runFor(12000); assert.match(await page.locator('#film-say').textContent(), /stuck here for 0:(49|50|51)/);
       await act('filmShow').tap(); await page.clock.runFor(500); assert.ok(await page.locator('#hintbox').isVisible()); await act('hintClose').tap(); await act('filmPlay').tap(); for (let k = 0; k < 60; k++) await page.clock.runFor(500);
       assert.match(await page.locator('#film-say').textContent(), /Finished/); assert.equal(await page.locator('.cell b').count(), 81);
-      const b = await page.locator('#track').boundingBox(); await page.mouse.click(b.x + b.width * 0.1, b.y + b.height / 2); assert.ok(await page.locator('.cell b').count() < 81); await page.keyboard.press('ArrowRight'); await act('leave').tap();
+      const b = await page.locator('#track').boundingBox(); await page.mouse.click(b.x + b.width * 0.1, b.y + b.height / 2); assert.ok(await page.locator('.cell b').count() < 81); await page.keyboard.press('ArrowRight'); await act('leave').tap(); await page.locator('.result').waitFor(); await act('quit').tap();
     });
     await step('and again later from Stats', async () => { await page.locator('#tabs [data-v=stats]').tap(); await act('replay').tap(); await page.locator('#film').waitFor(); await act('leave').tap(); assert.ok(await page.locator('.recent').isVisible()); });
   },

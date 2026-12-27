@@ -58,6 +58,7 @@ let draft = null;             // puzzle being typed in
 let month = null;             // calendar month on show
 let day = null;               // day whose puzzles are on show
 let film = null;              // replay being watched
+let won = null;               // the last result shown, so it can be opened again
 let statVariant = 'all';
 let installEvent = null;
 
@@ -167,6 +168,7 @@ function guard() { try { if (!history.state?.in) history.pushState({ in: 1 }, ''
 addEventListener('popstate', () => {
   if (sheetOpen()) closeSheet();
   else if (hint && view !== 'watch') { hint = null; paint(); }
+  else if (film?.won) backToResult();
   else if (view !== 'home') go(above());
   if (view !== 'home') guard();
 });
@@ -477,6 +479,7 @@ function controls() {
   $('#controls').innerHTML = `<div class="guide" id="guide" hidden></div><div class="tools">${tool('undo', 'undo', 'Undo')}${tool('redo', 'redo', 'Redo')}${tool('erase', 'erase', 'Erase')}
     ${tool('notes', 'notes', 'Notes', 'aria-pressed="false"')}${tool('poss', 'possibles', 'Possibles', 'aria-pressed="false"')}${tool('colour', 'colour', 'Colour', 'aria-pressed="false"')}${tool('hint', 'hint', 'Hint')}</div>
      <div class="pad" id="pad" style="--n:${topo().n}">${Array.from({ length: topo().n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"></button>`).join('')}</div>
+    <button class="btn primary wide" id="to-result" data-act="result" hidden>See your result</button>
     <div class="hintbox" id="hintbox" hidden></div>`;
   let timer;
   $('#pad').onpointerdown = (e) => {
@@ -578,7 +581,8 @@ function paint() {
   tickLabel();
 
   const showHint = !!hint;
-  $('.tools').hidden = $('#pad').hidden = showHint;
+  $('.tools').hidden = $('#pad').hidden = showHint || g.done;
+  $('#to-result').hidden = !g.done || won?.game !== g;
   $('#hintbox').hidden = !showHint;
   $('#guide').hidden = showHint || g.tour == null;
   if (showHint) return paintHint();
@@ -800,7 +804,7 @@ function check() {
 // Practice, typed-in, revealed and repeated puzzles stay out of the stats.
 const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || g.kind === 'daily');
 function win() {
-  g.done = true; g.tour = null; hint = null;
+  g.done = true; g.tour = null; hint = null; won = null;
   games = games.filter((x) => x.id !== g.id);
   save('games', games);
   lock = 0; sel = new Set(); cursor = -1; hideToast(); render();
@@ -832,7 +836,7 @@ function win() {
     if (fresh.length) save('badges', badges);
   }
   const mine = g, grand = g.kind === 'daily' && !g.revealed && animated(), from = g.log?.at(-1)?.[1] ?? 40;
-  const result = () => { if (g === mine && view === 'game') resultSheet(note, fresh, grand); };
+  const result = () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh }; paint(); resultSheet(note, fresh, grand); };
   if (grand) return fx.celebrate($('#board'), cellEls, topo().cells, g.values, from, far, result);
   if (animated()) fx.wave(cellEls, topo().cells, from, far);
   setTimeout(result, animated() ? 1000 : 100);
@@ -850,7 +854,7 @@ function resultSheet(note, fresh, grand) {
     ${ranked() && g.marks ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟨 needed help, 🟥 had a mistake</p>` : ''}
     ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
     ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
-    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
+    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
 }
 
@@ -1009,9 +1013,15 @@ function openReplay(id, from = 'home') {
   const game = replays.find((x) => x.id === id);
   if (!game) return;
   closeSheet();
-  film = { game, from, at: 0, playing: animated(), stops: stuckMoments(game), seen: new Set(), pace: Math.max(130, Math.min(450, 18000 / game.log.length)) };
+  film = { game, from, won: from === 'result' && won, at: 0, playing: animated(), stops: stuckMoments(game), seen: new Set(), pace: Math.max(130, Math.min(450, 18000 / game.log.length)) };
   g = demo(game);
   go('replay');
+}
+/** From a replay that was opened on the winning page, back to that page. */
+function backToResult() {
+  won = film.won; g = won.game; sel = new Set(); cursor = -1;
+  go('game');
+  resultSheet(won.note, won.fresh);
 }
 function viewReplay() {
   const { game, stops } = film, pc = (x) => `${Math.min(100, (x / Math.max(1, game.t)) * 100).toFixed(2)}%`;
@@ -1024,7 +1034,7 @@ function viewReplay() {
     <div class="hintbox" id="hintbox" hidden></div></div></div>`;
   bindBoard();
   $('#sub').textContent = `Solved in ${fmt(game.t)}`;
-  const track = $('#track'), to = (e) => { const b = track.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * game.t; film.playing = false; seek(game.log.filter((l) => l[0] <= x).length); };
+  const track = $('#track'), to = (e) => { const b = track.getBoundingClientRect(), x = (e.clientX - b.left) / b.width; film.playing = false; seek(x > 0.98 ? game.log.length : game.log.filter((l) => l[0] <= x * game.t).length); };
   track.onpointerdown = (e) => { try { track.setPointerCapture(e.pointerId); } catch {} to(e); track.onpointermove = to; };
   track.onpointerup = track.onpointercancel = () => { track.onpointermove = null; };
   seek(0);
@@ -1052,7 +1062,7 @@ function paintFilm() {
   const [, i, v, src] = game.log[at - 1] || [];
   $('#film-say').innerHTML = stop ? `<p>You were stuck here for ${fmt(stop.wait)}${stop.hinted ? ', then took a hint' : ''}. The move to find: <strong>${inText(stop.step.key)}</strong>.</p><button class="btn small primary" data-act="filmShow">Show me</button>`
     : `<p>${!at ? stops.length ? 'The shaded parts of the bar are where you got stuck.' : 'No long pauses in this one.' : at === n ? `Finished in ${fmt(game.t)}.`
-      : !v ? `Cleared ${cellName(i)}.` : `${v} in ${cellName(i)}${src === 1 ? ', from a hint' : src === 2 ? ', filled in for you' : v !== +game.solution[i] ? ', which was wrong' : ''}.`}</p>`;
+      : !v ? `Cleared ${cellName(i)}.` : `${v} in ${cellName(i)}${src === 1 ? ', from a hint' : src === 2 ? ', filled in for you' : v !== +game.solution[i] ? ', which was wrong' : ''}.`}</p>${at === n && film.won ? '<button class="btn small primary" data-act="leave">See your result</button>' : ''}`;
   const play = $('#film-play'), again = at === n;
   if (play._s !== `${playing}${again}`) { play._s = `${playing}${again}`; play.innerHTML = icon(playing ? 'pause' : again ? 'undo' : 'play'); play.setAttribute('aria-label', playing ? 'Pause' : again ? 'Play again' : 'Play'); }
   $('#track').setAttribute('aria-valuenow', at); $('#track').setAttribute('aria-valuetext', fmt(g.t));
@@ -1330,7 +1340,8 @@ const actions = {
   filmPlay: () => { film.playing = !film.playing; if (film.playing) { film.seen.add(film.at); if (film.at === film.game.log.length) { film.seen.clear(); return seek(0); } } paintFilm(); roll(); },
   filmStop: (d) => { film.playing = false; seek(+d.n); }, filmShow: showStuck,
   // game
-  leave: () => go(view !== 'game' ? above() : g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? cameFrom : 'home'),
+  result: () => resultSheet(won.note, won.fresh),
+  leave: () => film?.won ? backToResult() : go(view !== 'game' ? above() : g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? cameFrom : 'home'),
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.variant = g.variant; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.diff, g.variant); },
   pause: togglePause, erase,
