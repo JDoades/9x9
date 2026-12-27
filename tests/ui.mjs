@@ -99,7 +99,7 @@ const groups = {
     await step('back gesture steps back inside the app', async () => { await act('playDaily').tap(); await page.locator('#board').waitFor(); await page.goBack(); await page.locator('[data-act=newGame]').first().waitFor(); });
   },
   practice: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await step('practice', async () => { await page.locator('#tabs [data-v=learn]').tap(); await shot('learn'); await page.locator('[data-k=chain]').tap(); await page.locator('#board').waitFor({ timeout: 30000 }); await act('hint').tap(); await act('hintMore').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /chain/i); await shot('chain'); await act('hintClose').tap(); await act('leave').tap(); });
+    await step('practice', async () => { await page.locator('#tabs [data-v=learn]').tap(); await shot('learn'); await page.locator('[data-k=chain]').tap(); await page.locator('#board').waitFor({ timeout: 30000 }); await act('hint').tap(); await act('hintMore').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /chain/i); while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(700); await shot('chain'); await act('hintClose').tap(); await act('leave').tap(); });
   },
   create: async ({ page, ctx, shot, cell, key, act, game, step }) => {
     await step('typing in a puzzle', async () => {
@@ -129,6 +129,24 @@ const groups = {
       const rows = text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)); assert.equal(rows.length, 3);
       assert.equal([...rows.join('')].filter((c) => c === '🟥').length, 1); assert.match(text, /❌ 1 {2}💡 1/); assert.match(text, /#daily$/); assert.ok(!text.includes(g.given));
       await act('quitTo').tap(); await act('shareDaily').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
+    });
+  },
+  hints: async ({ page, act, shot, step }) => {
+    // The hint from the screenshot: the 27 December daily opens with a hidden single.
+    await page.clock.setFixedTime(new Date('2026-12-27T12:00:00')); await page.reload();
+    await step('a hint plays itself through', async () => {
+      await page.locator('[data-act=playDaily]').tap(); await page.locator('#board').waitFor(); await act('hint').tap(); await act('hintMore').tap();
+      assert.match(await page.locator('.player').textContent(), /Step 1 of 5/); await page.locator('.player', { hasText: 'Step 2 of 5' }).waitFor(); await page.waitForTimeout(800); await shot('anim2');
+      await page.locator('.player', { hasText: 'Step 5 of 5' }).waitFor({ timeout: 15000 }); await page.waitForTimeout(700); await shot('anim5');
+      assert.equal(await page.locator('.cell.src').count(), 3); assert.equal(await page.locator('.cell.blocked').count(), 6);
+    });
+    await step('steps can be taken by hand', async () => { await act('sceneBack').tap(); assert.match(await page.locator('.player').textContent(), /Step 4/); await page.waitForTimeout(3500); assert.match(await page.locator('.player').textContent(), /Step 4/); await act('sceneNext').tap(); await act('sceneReplay').tap(); assert.match(await page.locator('.player').textContent(), /Step 1/); await act('hintApply').tap(); assert.equal(await page.locator('.beam').count(), 0); });
+  },
+  techniques: async ({ page, act, shot, step }) => {
+    for (const k of ['nakedSingle', 'xWing', 'xyWing', 'contradiction']) await step(`explains ${k}`, async () => {
+      await page.locator('#tabs [data-v=learn]').tap(); await page.locator(`[data-act=practise][data-k=${k}]`).tap(); await page.locator('#board').waitFor({ timeout: 30000 });
+      await act('hint').tap(); await act('hintMore').tap(); await act('sceneNext').tap(); await page.waitForTimeout(700); await page.waitForTimeout(k === 'contradiction' ? 1500 : 0); await shot(`s-${k}`);
+      while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(700); await shot(`e-${k}`); await act('hintClose').tap(); await act('leave').tap();
     });
   },
 };

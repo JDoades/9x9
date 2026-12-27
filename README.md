@@ -15,6 +15,7 @@ Run `npm run stamp`. It updates the version in `sw.js`, which is how installed c
 | File | What it does |
 | --- | --- |
 | `js/engine.js` | Solver, generator, technique-based grading and hints |
+| `js/explain.js` | Breaks a hint into animated steps |
 | `js/app.js` | Screens, input, game state |
 | `js/store.js` | Saving, backups, puzzle pool, web worker |
 | `js/content.js` | Icons, technique descriptions, badges |

@@ -1,6 +1,7 @@
 import { LEVELS, VARIANTS, TECHNIQUES, levelById, topology, candidates, makeState, nextStep, inspect,
   bit, popcount, digitsOf, rowOf, colOf, boxOf, cellName } from './engine.js';
 import { load, save, exportAll, importAll, wipe, DEFAULTS, run, fillPool, takePuzzle } from './store.js';
+import { explain } from './explain.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -250,7 +251,7 @@ function viewLearn() {
     <li>Hold a number to lock it, then tap cells to fill them one after another. Tap the number again to let go.</li>
     <li>Drag across cells to select several, then tap a number to note it in all of them.</li>
     <li>Turn on <strong>Possibles</strong> to see what still fits in the cell you select. The game menu can show them in every cell at once, and then Notes mode lets you cross numbers off.</li>
-    <li><strong>Hint</strong> names a technique first. Ask again to see where it is and why it works.</li>
+    <li><strong>Hint</strong> names a technique first. Tap <strong>Show me how</strong> to watch it worked through on the board.</li>
     <li>With a keyboard: arrows to move, 1–9 to enter, N for notes, P for possibles, C for colours, H for a hint, Z to undo.</li></ul></details>
   <h2 class="section">Techniques</h2>
   <p class="hintline">Practise drops you into a real puzzle at the exact moment that technique is the way forward.</p>
@@ -392,18 +393,43 @@ function controls() {
 }
 let held = false;
 
+function drawScene(step, sc, t) {
+  const mid = (c) => [colOf(c) + 0.5, rowOf(c) + 0.5];
+  const beams = sc.beams || [], old = beams.length - sc.fresh;
+  let out = beams.map((b, k) => {
+    const cls = k >= old ? 'fresh' : '', wait = `style="animation-delay:${Math.max(0, k - old) * 160}ms"`;
+    const line = (x1, y1, x2, y2, w = '') => `<path class="beam ${w} ${cls}" ${wait} pathLength="1" d="M${x1} ${y1}L${x2} ${y2}"/>`;
+    if (b.unit == null) return line(...mid(b.from), ...mid(b.to), 'ray');
+    const u = t.units[b.unit], [x, y] = mid(b.at);
+    // Sweep outwards from the number doing the work.
+    if (u.type === 'row') return line(x, y, 0.2, y) + line(x, y, 8.8, y);
+    if (u.type === 'col') return line(x, y, x, 0.2) + line(x, y, x, 8.8);
+    if (u.type === 'diag') { const s = u.cells[0] === 0 ? 1 : -1; return line(x, y, 0.3, s > 0 ? 0.3 : 8.7) + line(x, y, 8.7, s > 0 ? 8.7 : 0.3); }
+    return `<rect class="patch ${cls}" ${wait} x="${colOf(u.cells[0]) + 0.12}" y="${rowOf(u.cells[0]) + 0.12}" width="2.76" height="2.76" rx=".25"/>`;
+  }).join('');
+  const n = sc.links || 0;
+  if (step.links) step.links.slice(1).forEach(([i, d], k) => {
+    if (!(k + 1 < n || (sc.pair && n === 2 && k === 2))) return;
+    const [pi, pd] = step.links[k], xy = (c, m) => [colOf(c) + 0.06 + 0.88 * (((m - 1) % 3) + 0.5) / 3, rowOf(c) + 0.06 + 0.88 * (((m - 1) / 3 | 0) + 0.5) / 3];
+    const [x1, y1] = xy(pi, pd), [x2, y2] = xy(i, d), L = Math.hypot(x2 - x1, y2 - y1) || 1, s = Math.min(0.16, L / 3);
+    const ux = ((x2 - x1) / L) * s, uy = ((y2 - y1) / L) * s;
+    out += `<path class="link ${k % 2 ? 'weak' : ''} ${k === n - 2 ? 'fresh' : ''}" d="M${x1 + ux} ${y1 + uy}L${x2 - ux} ${y2 - uy}"/>`;
+  });
+  return out;
+}
 function paint() {
   if (view === 'create') return paintDraft();
   if (view !== 'game') return;
   const t = topo(), one = sel.size === 1 ? cursor : -1;
   const active = lock || (one >= 0 ? g.values[one] : 0);
   const all = possEverywhere(), cands = g.poss || hint ? candidates(g.values, t) : null;
-  const step = hint?.stage === 2 ? hint.step : null;
-  const units = new Set((hint?.units || []).flatMap((u) => t.units[u].cells));
-  const elimAt = {};
-  step?.elim.forEach((e) => (elimAt[e.i] = (elimAt[e.i] || 0) | bit(e.d)));
+  const step = hint?.stage === 2 ? hint.step : null, sc = step ? hint.scenes[hint.at] : null;
+  const units = new Set(sc ? sc.tint : (hint?.units || []).flatMap((u) => t.units[u].cells));
+  const ghosts = new Map((sc?.ghosts || []).map(([i, d], k) => [i, [d, k]]));
+  // In a chain, solid dots are true and hollow ones false.
   const linkAt = {};
-  step?.links?.forEach(([i, d]) => (linkAt[i] = (linkAt[i] || 0) | bit(d)));
+  step?.links?.slice(0, sc.links || 0).forEach(([i, d], k) => (linkAt[`${i}:${d}`] = step.key === 'chain' && k % 2 === 0 ? 'koff' : 'k'));
+  if (sc?.links === 2 && sc.pair) step.links.slice(2).forEach(([i, d]) => (linkAt[`${i}:${d}`] = 'k'));
 
   for (let i = 0; i < 81; i++) {
     const v = g.values[i], cls = [];
@@ -411,34 +437,32 @@ function paint() {
     if (g.colors[i]) cls.push(`c${g.colors[i]}`);
     if (hint) {
       if (units.has(i)) cls.push('unit');
-      if (hint.cells?.includes(i) || step?.cells.includes(i)) cls.push('focus');
-      if (step?.cells2?.includes(i)) cls.push('focus2');
-      if (elimAt[i]) cls.push('cut');
+      if (hint.cells?.includes(i) || sc?.focus?.includes(i)) cls.push('focus');
+      if (sc?.focus2?.includes(i)) cls.push('focus2');
+      if (sc?.struck?.[i] && sc.struck[i] !== true) cls.push('cut');
+      if (sc?.src?.includes(i)) cls.push('src');
+      if (sc?.blocked?.includes(i)) cls.push('blocked');
+      if (sc?.now === i) cls.push('now');
+      if (step?.key === 'contradiction' && ghosts.has(i)) cls.push('trial');
     } else {
       if (sel.has(i)) cls.push('sel');
       else if (active && v === active && S.hlSame) cls.push('same');
       else if (one >= 0 && !lock && S.hlPeers && t.sees[one * 81 + i]) cls.push('peer');
     }
-    if (isBad(i) || hint?.bad?.includes(i)) cls.push('bad');
+    if (isBad(i) || hint?.bad?.includes(i) || sc?.bad?.includes(i)) cls.push('bad');
     let inner = '';
     if (v) inner = `<b>${v}</b>`;
-    else if (step && step.place?.i === i) inner = `<b class="ghost">${step.place.d}</b>`;
+    else if (ghosts.has(i)) inner = `<b class="ghost" style="animation-delay:${ghosts.get(i)[1] * 220}ms">${ghosts.get(i)[0]}</b>`;
     else {
-      const showing = step && (step.cells.includes(i) || step.cells2?.includes(i) || elimAt[i]);
       const peek = g.poss && !all && !hint && sel.has(i);
-      const mask = showing || all ? cands[i] & ~g.elim[i] : peek ? (cands[i] & ~g.elim[i]) | g.notes[i] : g.notes[i];
+      const mask = sc?.notes?.[i] || all ? sc?.notes?.[i] || cands[i] & ~g.elim[i] : peek ? (cands[i] & ~g.elim[i]) | g.notes[i] : g.notes[i];
       if (mask) inner = notesHTML(mask, (d) => (hint
-        ? (elimAt[i] & bit(d) ? 'x' : linkAt[i] & bit(d) || (showing && !step.links && step.digits.includes(d)) ? 'k' : '')
+        ? (sc?.struck?.[i] & bit(d) ? 'x' : linkAt[`${i}:${d}`] || (sc?.key?.[i] & bit(d) && !sc.links ? 'k' : ''))
         : d === active && S.hlNotes ? 'k' : peek && g.notes[i] & bit(d) ? 'own' : ''));
     }
     setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}`);
   }
-  overlay.innerHTML = step?.links ? step.links.slice(1).map(([i, d], k) => {
-    const [pi, pd] = step.links[k], xy = (c, n) => [colOf(c) + 0.06 + 0.88 * (((n - 1) % 3) + 0.5) / 3, rowOf(c) + 0.06 + 0.88 * (((n - 1) / 3 | 0) + 0.5) / 3];
-    const [x1, y1] = xy(pi, pd), [x2, y2] = xy(i, d), L = Math.hypot(x2 - x1, y2 - y1) || 1, s = Math.min(0.16, L / 3);
-    const ux = ((x2 - x1) / L) * s, uy = ((y2 - y1) / L) * s;
-    return `<path class="link ${k % 2 ? 'weak' : ''}" d="M${x1 + ux} ${y1 + uy}L${x2 - ux} ${y2 - uy}"/>`;
-  }).join('') : '';
+  overlay.innerHTML = sc ? drawScene(step, sc, t) : '';
 
   // Header and controls
   const bits = [];
@@ -705,16 +729,45 @@ function openHint() {
       }
     }
   }
+  if (hint.stage === 2) showSteps();
   g.hints++;
   const about = hint.step?.place?.i ?? hint.step?.elim[0]?.i;
   mark(about == null ? hint.bad || hint.cells : [about], 1);
   guard(); saveGame(); paint();
 }
+/** Plays the explanation scene by scene. Buttons take over from the timer. */
+function showSteps() {
+  hint.stage = 2;
+  hint.at = 0;
+  hint.scenes = explain(hint.step, g.values, makeState(g.values, topo(), g.elim).cand, topo());
+  hint.auto = animated();
+}
+function queueScene() {
+  clearTimeout(hint.timer);
+  if (!hint.auto || hint.at >= hint.scenes.length - 1) return;
+  const mine = hint, s = hint.scenes[hint.at];
+  mine.timer = setTimeout(() => {
+    if (hint !== mine || !mine.auto) return;
+    if (!document.hidden && !paused) mine.at++;
+    paint();
+  }, 1100 + s.say.length * 30 + (s.ghosts?.length || 0) * 220);
+}
+function moveScene(to) {
+  hint.auto = false;
+  hint.at = Math.max(0, Math.min(hint.scenes.length - 1, to));
+  paint();
+}
 function paintHint() {
   const s = hint.step, two = hint.stage === 2;
-  $('#hintbox').innerHTML = `<div class="hint-text"><h2>${hint.title}</h2><p>${two ? upper(s.text()) : hint.text}</p></div>
-    <div class="pair"><button class="btn" data-act="hintClose">Close</button>${s && !two ? '<button class="btn primary" data-act="hintMore">Show me where</button>'
+  const box = $('#hintbox'), last = two && hint.at === hint.scenes.length - 1, focused = box.contains(document.activeElement) ? document.activeElement.dataset.act : null;
+  box.innerHTML = `<div class="hint-text"><h2>${hint.title}</h2><p aria-live="polite">${two ? hint.scenes[hint.at].say : hint.text}</p></div>
+    ${two && hint.scenes.length > 1 ? `<div class="player"><button class="icon-btn" data-act="sceneBack" aria-label="Previous step" ${hint.at ? '' : 'disabled'}>${icon('back')}</button>
+      <span class="num">Step ${hint.at + 1} of ${hint.scenes.length}</span>
+      ${last ? `<button class="icon-btn" data-act="sceneReplay" aria-label="Play again">${icon('undo')}</button>` : `<button class="icon-btn flip" data-act="sceneNext" aria-label="Next step">${icon('back')}</button>`}</div>` : ''}
+    <div class="pair"><button class="btn" data-act="hintClose">Close</button>${s && !two ? '<button class="btn primary" data-act="hintMore">Show me how</button>'
       : `<button class="btn primary" data-act="hintApply">${hint.act || (s.place ? `Place the ${s.place.d}` : `Cross ${s.elim.length === 1 ? 'it' : 'them'} off`)}</button>`}</div>`;
+  if (focused) (box.querySelector(`[data-act="${focused}"]:not(:disabled)`) || box.querySelector('.player button:not(:disabled)'))?.focus({ preventScroll: true });
+  if (two) queueScene();
 }
 function applyHint() {
   const h = hint, s = h.step;
@@ -906,7 +959,8 @@ const actions = {
   },
   possAll: () => { closeSheet(); setPossAll(!possEverywhere()); },
   key: (d) => { if (held) { held = false; return; } pressKey(+d.d); },
-  hint: openHint, hintMore: () => { hint.stage = 2; paint(); }, hintClose: () => { hint = null; paint(); }, hintApply: applyHint,
+  hint: openHint, hintMore: () => { showSteps(); paint(); },
+  sceneBack: () => moveScene(hint.at - 1), sceneNext: () => moveScene(hint.at + 1), sceneReplay: () => { hint.at = 0; hint.auto = animated(); paint(); }, hintClose: () => { hint = null; paint(); }, hintApply: applyHint,
   menu: () => openSheet(sheetHead(gameTitle(g)) + `<div class="menu">
     ${g.done ? '' : `<button data-act="possAll">${possEverywhere() ? 'Show possibles in the selected cell only' : 'Show possibles in every cell'}</button>` + '<button data-act="doCheck">Check my answers</button><button data-act="fillNotes">Write in all the notes</button><button data-act="clearNotes">Clear all notes</button><button data-act="clearColours">Clear colours</button>'}
     ${g.kind === 'practice' ? '' : '<button data-act="sharePuzzle">Share this puzzle</button>'}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show the answer</button>'}</div>`),

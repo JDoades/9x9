@@ -120,10 +120,19 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .cell.cut:not(.focus, .focus2) { background: color-mix(in oklab, var(--bad) 13%, var(--board)); }
 .cell.bad { background: color-mix(in oklab, var(--bad) 20%, var(--under, var(--board))); } .cell.bad:not(.given) b { color: var(--bad); text-decoration: underline; text-decoration-thickness: .07em; text-underline-offset: .1em; }
 .create .cell.bad b { color: var(--bad); }
-.ghost { opacity: .75; }
+.cell .ghost { animation: land .35s cubic-bezier(.2, 1.4, .4, 1) backwards; } @keyframes land { from { transform: scale(.2); opacity: 0; } }
+.cell.src b { background: var(--pen); color: var(--on-pen); border-radius: 50%; width: 1.28em; height: 1.28em; display: grid; place-items: center; font-size: calc(var(--digit) * .92); z-index: 1; }
+.cell.blocked::after { content: ''; position: absolute; inset: 30%; background: linear-gradient(45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%), linear-gradient(-45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%); animation: land .3s .35s backwards; }
+.cell.trial { outline: 2px dashed var(--pen); outline-offset: -4px; }
+.cell.now { box-shadow: inset 0 0 0 2.5px var(--pen); }
+.cell i.koff { color: var(--pen); box-shadow: inset 0 0 0 .12em var(--pen); background: var(--board); border-radius: 50%; width: 1.22em; height: 1.22em; display: grid; place-items: center; font-weight: 700; }
 .lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .lines path { fill: none; stroke: var(--line); stroke-width: 1px; vector-effect: non-scaling-stroke; } .lines .thick { stroke: var(--rule); stroke-width: 2px; }
-.lines .diag { stroke: var(--pen); opacity: .32; stroke-width: 3px; } .lines .link { stroke: var(--pen); stroke-width: 2.5px; stroke-linecap: round; } .lines .weak { stroke-dasharray: 2 6; }
+.lines .diag { stroke: var(--pen); opacity: .32; stroke-width: 3px; } .lines .link { stroke: var(--pen); stroke-width: 2.5px; stroke-linecap: round; } .lines .beam { stroke: var(--pen); stroke-width: .5; opacity: .24; vector-effect: none; stroke-dasharray: 1; } .lines .ray { stroke-width: .26; opacity: .34; } .lines .patch { fill: var(--pen); opacity: .2; }
+.lines .beam.fresh { animation: sweep .6s ease-out backwards; } .lines .patch.fresh, .lines .link.fresh { animation: fade .5s backwards; } @keyframes sweep { from { stroke-dashoffset: 1; } } @keyframes fade { from { opacity: 0; } }
+.board.hide .beam, .board.hide .patch { visibility: hidden; }
+.player { display: flex; align-items: center; justify-content: center; gap: .6rem; color: var(--soft); font-size: .9rem; } .player .icon-btn { color: var(--ink); }
+.lines .weak { stroke-dasharray: 2 6; }
 #cover { position: absolute; inset: 0; display: grid; place-content: center; place-items: center; gap: .2rem; } #cover .ic { width: 3rem; height: 3rem; color: var(--pen); } #cover strong { font-size: 1.3rem; } #cover span { color: var(--soft); }
 
 .controls { width: 100%; max-width: 34rem; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; gap: .4rem; padding: 0 6px; }

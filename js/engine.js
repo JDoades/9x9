@@ -587,11 +587,12 @@ function contradiction(st, topo) {
   for (let i = 0; i < 81; i++) for (const d of digitsOf(st.cand[i])) {
     const t = { vals: st.vals.slice(), cand: st.cand.slice() };
     place(t, topo, i, d);
+    const moves = [];
     for (let n = 1; n < (best ? best.n : 60); n++) {
-      let bad = null, move = null;
+      let bad = null, badCells = null, move = null;
       for (let c = 0; c < 81 && !bad; c++) {
         if (t.vals[c]) continue;
-        if (!t.cand[c]) bad = `${cellName(c)} has nothing left that fits`;
+        if (!t.cand[c]) { bad = `${cellName(c)} has nothing left that fits`; badCells = [c]; }
         else if (!move && POP[t.cand[c]] === 1) move = [c, lowDigit(t.cand[c])];
       }
       for (let ui = 0; ui < topo.units.length && !bad; ui++) {
@@ -602,20 +603,21 @@ function contradiction(st, topo) {
           once |= t.cand[c];
         }
         const missing = ALL & ~(once | placed);
-        if (missing) bad = `${topo.units[ui].name} has nowhere for ${lowDigit(missing)}`;
+        if (missing) { bad = `${topo.units[ui].name} has nowhere for ${lowDigit(missing)}`; badCells = topo.units[ui].cells; }
         else if (!move && once & ~twice) {
           const hd = lowDigit(once & ~twice);
           move = [topo.units[ui].cells.find((c) => t.cand[c] & bit(hd)), hd];
         }
       }
-      if (bad) { best = { i, d, n, bad }; break; }
+      if (bad) { best = { i, d, n, bad, badCells, moves }; break; }
       if (!move) break;
       place(t, topo, ...move);
+      moves.push(move);
     }
   }
   if (!best) return;
-  const { i, d, n, bad } = best;
-  return { elim: [{ i, d }], cells: [i], digits: [d], units: [],
+  const { i, d, n, bad, badCells, moves } = best;
+  return { elim: [{ i, d }], cells: [i], digits: [d], units: [], trail: { moves, bad, badCells },
     text: () => `Try ${d} in ${cellName(i)} and follow the forced moves. After ${n} of them, ${bad}. So ${cellName(i)} can't be ${d}.` };
 }
 
