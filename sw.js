@@ -1,5 +1,5 @@
 // VERSION is stamped by scripts/stamp.mjs from the contents of every cached file.
-const VERSION = 'e7dea394849f';
+const VERSION = '8ec12959459c';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'fonts/atkinson-next.woff2',
   'js/app.js', 'js/engine.js', 'js/store.js', 'js/content.js', 'js/worker.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
@@ -17,7 +17,10 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(caches.open(CACHE).then(async (c) => {
     const hit = await c.match(e.request, { ignoreSearch: true });
     if (hit) return hit;
-    if (e.request.mode === 'navigate') return (await c.match('index.html')) || fetch(e.request);
-    return fetch(e.request);
+    if (e.request.mode === 'navigate') { const page = await c.match('index.html'); if (page) return page; }
+    // Phones can clear a cache to free space. Refill it as files are asked for.
+    const res = await fetch(e.request);
+    if (res.ok && !res.redirected) c.put(e.request, res.clone());
+    return res;
   }));
 });

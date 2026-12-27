@@ -24,6 +24,6 @@ Difficulty comes from the hardest technique a puzzle needs, not from how many nu
 
 ## Tests
 
-`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright.
+`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright. `npm run test:offline` loads the app once, stops the server, then plays.
 
 The font is Atkinson Hyperlegible Next, under the licence in `fonts/LICENSE.txt`.

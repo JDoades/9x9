@@ -6,6 +6,7 @@ import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app'), tabs = $('#tabs'), sheetWrap = $('#sheet-wrap'), sheet = $('#sheet'), toastEl = $('#toast');
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+const setPossAll = (on) => { if (!g || view !== 'game' || g.done) return; g.possAll = on; g.poss = true; g.usedPoss = true; saveGame(); paint(); };
 const plural = (n, w, p = `${w}s`) => `${n} ${n === 1 ? w : p}`;
 const variantName = (id) => VARIANTS.find((v) => v.id === id).name;
 const upper = (s) => s[0].toUpperCase() + s.slice(1);
@@ -193,6 +194,7 @@ function viewHome() {
   <button class="row daily-row" data-act="playDaily" data-k="${today}">${icon(st ? 'flame' : 'tabDaily')}
     <span class="grow"><strong>Today’s puzzle</strong><span>${levelById(dd).name}${dv !== 'classic' ? `, ${variantName(dv)}` : ''}${st ? `. ${plural(st, 'day')} in a row` : ''}</span></span>
     <span class="end num">${done ? `${icon('tick')}${fmt(done.t)}` : 'Play'}</span></button>
+  ${standalone() ? '' : `<button class="text-btn" data-act="install">Install 9×9 to play full screen and offline</button>`}
   <h2 class="section">New puzzle</h2>
   <div class="seg" role="group" aria-label="Type of sudoku">${VARIANTS.map((v) => `<button data-act="variant" data-v="${v.id}" aria-pressed="${prefs.variant === v.id}">${v.name}</button>`).join('')}</div>
   <p class="hintline">${VARIANTS.find((v) => v.id === prefs.variant).blurb}</p>
@@ -215,7 +217,7 @@ function viewDaily() {
   const [dd, dv] = dailyKind(today), nextOff = y === now.getFullYear() && m === now.getMonth();
   app.innerHTML = pageHead('Daily') + `
   <div class="today"><p>${niceDay(today)}</p><p class="big">${levelById(dd).name}${dv !== 'classic' ? ` ${variantName(dv)}` : ''}</p>
-    <button class="btn primary wide" data-act="playDaily" data-k="${today}">${daily[today] ? `Solved in ${fmt(daily[today].t)}. Play again` : games.some((x) => x.kind === 'daily' && x.date === today) ? 'Carry on' : 'Play today’s puzzle'}</button></div>
+    <button class="btn primary wide" data-act="playDaily" data-k="${today}">${daily[today] ? `Solved in ${fmt(daily[today].t)}. Play again` : games.some((x) => x.kind === 'daily' && x.date === today) ? 'Carry on' : 'Play today’s puzzle'}</button>${daily[today] ? '<button class="btn wide" data-act="shareDaily">Share today’s result</button>' : ''}</div>
   <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies solved</dt><dd>${Object.keys(daily).length}</dd></div></dl>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon-btn flip" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('back')}</button></div>
@@ -247,7 +249,7 @@ function viewLearn() {
     <li>Tap a cell, then a number. Tap the same number again to clear it.</li>
     <li>Hold a number to lock it, then tap cells to fill them one after another. Tap the number again to let go.</li>
     <li>Drag across cells to select several, then tap a number to note it in all of them.</li>
-    <li>Turn on <strong>Possibles</strong> to see every number that still fits. In Notes mode, tap a number to cross it off yourself.</li>
+    <li>Turn on <strong>Possibles</strong> to see what still fits in the cell you select. The game menu can show them in every cell at once, and then Notes mode lets you cross numbers off.</li>
     <li><strong>Hint</strong> names a technique first. Ask again to see where it is and why it works.</li>
     <li>With a keyboard: arrows to move, 1–9 to enter, N for notes, P for possibles, C for colours, H for a hint, Z to undo.</li></ul></details>
   <h2 class="section">Techniques</h2>
@@ -309,6 +311,8 @@ function setCell(i, cls, inner, label) {
 
 // -------------------------------------------------------------------- game
 
+// Possibles show in the selected cell only, unless the player asks for them all.
+const possEverywhere = () => g.poss && (g.possAll ?? g.kind === 'practice');
 const isGiven = (i) => g.given[i] !== '0';
 const topo = () => topology(g.variant);
 const clashes = (vals, i, t) => vals[i] && t.peers[i].some((p) => vals[p] === vals[i]);
@@ -326,7 +330,7 @@ function openGame(p, extra = {}) {
     id: `${Date.now()}${Math.floor(Math.random() * 1e4)}`, kind: 'normal', variant: p.variant, diff: p.diff,
     given: p.given, solution: p.solution, values: [...p.given].map(Number),
     notes: new Array(81).fill(0), elim: new Array(81).fill(0), colors: new Array(81).fill(0),
-    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, poss: S.possDefault, usedPoss: S.possDefault,
+    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, poss: S.possDefault, possAll: S.possAll, usedPoss: S.possDefault, marks: new Array(9).fill(0),
     ...extra,
   };
   enterGame();
@@ -393,7 +397,7 @@ function paint() {
   if (view !== 'game') return;
   const t = topo(), one = sel.size === 1 ? cursor : -1;
   const active = lock || (one >= 0 ? g.values[one] : 0);
-  const cands = g.poss || hint ? candidates(g.values, t) : null;
+  const all = possEverywhere(), cands = g.poss || hint ? candidates(g.values, t) : null;
   const step = hint?.stage === 2 ? hint.step : null;
   const units = new Set((hint?.units || []).flatMap((u) => t.units[u].cells));
   const elimAt = {};
@@ -421,10 +425,11 @@ function paint() {
     else if (step && step.place?.i === i) inner = `<b class="ghost">${step.place.d}</b>`;
     else {
       const showing = step && (step.cells.includes(i) || step.cells2?.includes(i) || elimAt[i]);
-      const mask = showing || (hint && g.poss) ? cands[i] & ~g.elim[i] : g.poss ? cands[i] & ~g.elim[i] : g.notes[i];
+      const peek = g.poss && !all && !hint && sel.has(i);
+      const mask = showing || all ? cands[i] & ~g.elim[i] : peek ? (cands[i] & ~g.elim[i]) | g.notes[i] : g.notes[i];
       if (mask) inner = notesHTML(mask, (d) => (hint
         ? (elimAt[i] & bit(d) ? 'x' : linkAt[i] & bit(d) || (showing && !step.links && step.digits.includes(d)) ? 'k' : '')
-        : d === active && S.hlNotes ? 'k' : ''));
+        : d === active && S.hlNotes ? 'k' : peek && g.notes[i] & bit(d) ? 'own' : ''));
     }
     setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}`);
   }
@@ -517,6 +522,11 @@ function pressKey(d) {
   if (S.numberFirst || lock || !sel.size) return setLock(d);
   apply(d, [...sel]);
 }
+/** Remembers which boxes needed a hint (1) or had a mistake (2). */
+function mark(cells, flag) {
+  g.marks ||= new Array(9).fill(0);
+  for (const i of cells) g.marks[boxOf(i)] |= flag;
+}
 function nudge(i) {
   buzz([15, 40, 15]);
   if (animated()) cellEls[i].animate([{ transform: 'none' }, { transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], 180);
@@ -530,7 +540,7 @@ function apply(d, cells) {
 function note(d, cells) {
   if (!cells.length) return paint();
   const b = bit(d);
-  if (g.poss) {
+  if (possEverywhere()) {
     const c = candidates(g.values, topo()), live = cells.filter((i) => c[i] & b);
     if (!live.length) { toast(`${d} is already ruled out there.`); nudge(cells[0]); return paint(); }
     const restore = live.some((i) => g.elim[i] & b);
@@ -553,7 +563,7 @@ function setValue(i, d) {
     g.values[i] = d;
     if (S.tidy && !(wrong && S.errors === 'answers')) tidyPeers(i, d);
   });
-  if (wrong) g.mistakes++;
+  if (wrong) { g.mistakes++; mark([i], 2); }
   const told = wrong && isBad(i);
   if (told) { buzz([30, 50, 30]); tone([196, 156]); } else { buzz(10); tone([440 + d * 30]); }
   if (lock && countOf(lock) >= 9 && !told) lock = 0;
@@ -604,7 +614,7 @@ function erase() {
   const withValue = cells.some((i) => g.values[i]);
   const ok = edit(() => cells.forEach((i) => {
     if (withValue) g.values[i] = 0;
-    else if (g.poss) g.elim[i] = 0;
+    else if (possEverywhere()) g.elim[i] = 0;
     else g.notes[i] = 0;
   }));
   if (ok) { buzz(8); saveGame(); }
@@ -619,12 +629,13 @@ function limitReached() {
 function restart() {
   g.replay ||= g.done;
   Object.assign(g, { values: g.start ? g.start.slice() : [...g.given].map(Number), notes: new Array(81).fill(0), elim: g.startElim ? g.startElim.slice() : new Array(81).fill(0), colors: new Array(81).fill(0),
-    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, usedPoss: g.poss, noLimit: false, offered: false, revealed: false, done: false });
+    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, marks: new Array(9).fill(0), usedPoss: g.poss, noLimit: false, offered: false, revealed: false, done: false });
   enterGame();
 }
 function check() {
   const bad = g.values.map((v, i) => (v && v !== +g.solution[i] ? i : -1)).filter((i) => i >= 0);
   g.checks++;
+  mark(bad, 1);
   flagged = new Set(bad);
   saveGame(); paint();
   toast(bad.length ? `${plural(bad.length, 'number')} ${bad.length === 1 ? 'isn’t' : 'aren’t'} right.` : 'All good so far.');
@@ -645,7 +656,7 @@ function win() {
     records.push(rec);
     records = records.slice(-2000);
     save('records', records);
-    if (g.kind === 'daily' && !daily[g.date]) { daily[g.date] = { t: rec.t, on: g.date === dayKey() }; save('daily', daily); }
+    if (g.kind === 'daily' && !daily[g.date]) { daily[g.date] = { t: rec.t, on: g.date === dayKey(), m: rec.m, h: rec.h, marks: g.marks }; save('daily', daily); }
     note = prev === Infinity ? `Your first ${levelById(g.diff).name}${g.variant !== 'classic' ? ` ${variantName(g.variant)}` : ''}.` : rec.t < prev ? `A new best, ${fmt(prev - rec.t)} quicker than before.` : `Your best is ${fmt(prev)}.`;
     const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.diff), streak: streaks().now,
       variants: new Set(records.map((r) => r.v)).size, diffs: new Set(records.map((r) => r.d)).size };
@@ -661,10 +672,11 @@ function resultSheet(note, fresh) {
   openSheet(`<div class="result"><h2>${g.revealed ? 'Here’s the answer' : 'Solved'}</h2>
     ${g.revealed ? '<p>This one won’t count in your stats.</p>' : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${g.mistakes ? upper(plural(g.mistakes, 'mistake')) : 'No mistakes'}, ${g.hints ? plural(g.hints, 'hint') : 'no hints'}.</p>`}
     ${g.kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
+    ${ranked() && g.marks ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟨 needed help, 🟥 had a mistake</p>` : ''}
     ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
-    <div class="stack">${g.kind === 'practice' ? `<button class="btn primary" data-act="practise" data-k="${g.practice}">Practise another</button>` : g.kind === 'daily' ? '<button class="btn primary" data-act="quitTo" data-v="daily">See the calendar</button>'
+    <div class="stack">${g.kind === 'practice' ? `<button class="btn primary" data-act="practise" data-k="${g.practice}">Practise another</button>` : g.kind === 'daily' ? `${ranked() ? '<button class="btn primary" data-act="shareResult">Share result</button>' : ''}<button class="btn" data-act="quitTo" data-v="daily">See the calendar</button>`
       : `<button class="btn primary" data-act="again">${g.kind === 'custom' ? 'New' : 'Another'} ${levelById(g.diff).name}</button>`}
-    ${ranked() ? '<button class="btn" data-act="shareResult">Share result</button>' : ''}<button class="btn" data-act="quit">Done</button></div></div>`);
+    ${ranked() && g.kind !== 'daily' ? '<button class="btn" data-act="shareResult">Share result</button>' : ''}<button class="btn" data-act="quit">Done</button></div></div>`);
 }
 
 // ---- hints
@@ -679,7 +691,7 @@ function openHint() {
   } else {
     const slips = g.values.map((v, i) => (!v && g.elim[i] & bit(+g.solution[i]) ? i : -1)).filter((i) => i >= 0);
     const fix = () => slips.forEach((i) => (g.elim[i] &= ~bit(+g.solution[i])));
-    if (slips.length && g.poss) {
+    if (slips.length && possEverywhere()) {
       hint = { stage: 1, cells: slips, title: 'You’ve crossed off too much', text: `A number that belongs in ${slips.map(cellName).join(', ')} has been ruled out.`, act: 'Put it back', run: () => edit(fix) };
     } else {
       fix();
@@ -694,6 +706,8 @@ function openHint() {
     }
   }
   g.hints++;
+  const about = hint.step?.place?.i ?? hint.step?.elim[0]?.i;
+  mark(about == null ? hint.bad || hint.cells : [about], 1);
   guard(); saveGame(); paint();
 }
 function paintHint() {
@@ -779,9 +793,20 @@ function playCustom(vals, variant) {
 // ------------------------------------------------------------------ sharing
 
 const baseURL = () => location.href.split('#')[0];
-async function share(text, url) {
-  if (navigator.share) { try { await navigator.share({ text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
+async function share(text, url = '') {
+  if (navigator.share) { try { await navigator.share(url ? { text, url } : { text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(`${text} ${url}`.trim()); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
+}
+const emojiGrid = (marks) => [0, 3, 6].map((r) => marks.slice(r, r + 3).map((m) => (m & 2 ? '🟥' : m & 1 ? '🟨' : '🟩')).join('')).join('\n');
+/** Spoiler-free: one square per 3×3 box, and no numbers from the grid. */
+function resultText({ title, diff, variant, t, m, h, marks, streak = 0 }, url) {
+  return [title, `${levelById(diff).name}${variant !== 'classic' ? ` ${variantName(variant)}` : ''} in ${fmt(t)}`,
+    [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', !m && !h ? '✨ No mistakes, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  '),
+    ...(marks ? ['', emojiGrid(marks), ''] : ['']), url].join('\n');
+}
+function shareDaily(k) {
+  const r = daily[k], [diff, variant] = dailyKind(k);
+  if (r) share(resultText({ title: `9×9 Daily, ${fromKey(k).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`, diff, variant, t: r.t, m: r.m || 0, h: r.h || 0, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily`));
 }
 function readHash() {
   const h = location.hash.slice(1);
@@ -798,6 +823,33 @@ addEventListener('hashchange', readHash);
 
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ua = navigator.userAgent;
+/** How to install in this particular browser. */
+function installSteps() {
+  if (installEvent) return null;
+  if (/FBAN|FBAV|Instagram|Snapchat|TikTok|musical_ly|Line\//.test(ua)) return ['Open this page’s menu and choose the option to open it in your browser.', `Then, in ${isIOS ? 'Safari' : 'Chrome'}, come back here for the next step.`];
+  if (isIOS && !/CriOS|FxiOS|EdgiOS/.test(ua)) return ['Tap <strong>Share</strong>, the square with an arrow. If you can’t see it, tap <strong>•••</strong> first.', 'Scroll down and tap <strong>Add to Home Screen</strong>.', 'Tap <strong>Add</strong>, then open 9×9 from your home screen.'];
+  if (isIOS) return ['Tap <strong>Share</strong> in the address bar or menu.', 'Tap <strong>Add to Home Screen</strong>. If it isn’t there, open this page in Safari instead.', 'Tap <strong>Add</strong>, then open 9×9 from your home screen.'];
+  if (/Android/.test(ua)) return ['Open the browser menu, usually <strong>⋮</strong> or <strong>☰</strong>.', 'Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.', 'Confirm, then open 9×9 from your home screen.'];
+  if (/Firefox/.test(ua)) return ['Open this page in Chrome or Edge.', 'Click the install icon at the end of the address bar.'];
+  if (/Safari/.test(ua) && !/Chrome|Edg/.test(ua)) return ['Open the <strong>File</strong> menu.', 'Choose <strong>Add to Dock</strong>.'];
+  return ['Click the install icon at the end of the address bar, or open the browser menu.', 'Choose <strong>Install 9×9 Sudoku</strong>.'];
+}
+function installSheet() {
+  const steps = installSteps(), saved = records.length || games.length;
+  openSheet(sheetHead('Install 9×9') + `<p>Put it on your ${/Mobi|Android/.test(ua) || isIOS ? 'home screen' : 'computer'} and it opens full screen, like any other app, and works with no signal.</p>
+    ${steps ? `<ol class="tips">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>` : ''}
+    ${isIOS ? `<p class="hintline">Open it once while you’re online so it can save itself for offline play.${saved ? ' The installed app starts fresh, so save a backup in Settings first if you want to bring your games across.' : ''}</p>` : ''}
+    <div class="stack">${steps ? '' : '<button class="btn primary" data-act="install">Install</button>'}<button class="btn" data-act="closeSheet">${steps ? 'Got it' : 'Not now'}</button></div>`, () => { delete sheet.dataset.kind; });
+  sheet.dataset.kind = 'install';
+}
+/** Asks by itself on the home screen, at most once a fortnight. */
+function offerInstall() {
+  if (standalone() || view !== 'home' || sheetOpen() || Date.now() - load('installAsked', 0) < 14 * 864e5) return;
+  save('installAsked', Date.now());
+  installSheet();
+}
+let offlineReady = false;
 function settings() {
   const sw = (k, name, note = '') => `<button class="set" role="switch" aria-checked="${!!S[k]}" data-act="toggle" data-k="${k}"><span class="grow">${name}${note ? `<small>${note}</small>` : ''}</span><i class="switch"></i></button>`;
   const pick = (k, name, opts, note = '') => `<div class="set col"><span>${name}${note ? `<small>${note}</small>` : ''}</span><div class="seg" role="group" aria-label="${name}">${opts.map(([v, n]) => `<button data-act="pick" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === String(v)}">${n}</button>`).join('')}</div></div>`;
@@ -806,7 +858,7 @@ function settings() {
   openSheet(sheetHead('Settings') + `
   <h3>Mistakes</h3>${pick('errors', 'Show errors', [['off', 'Off'], ['rules', 'Repeats'], ['answers', 'Any wrong']], errNote)}
   ${S.errors === 'answers' ? pick('limit', 'Mistake limit', [[0, 'None'], [3, '3'], [5, '5']]) : ''}
-  <h3>Notes</h3>${sw('possDefault', 'Start with possibles showing', 'You can switch them on or off in any game.')}${sw('tidy', 'Tidy notes as I go', 'Placing a number clears it from notes nearby.')}${sw('autoFinish', 'Offer to finish easy endings')}
+  <h3>Notes</h3>${sw('possDefault', 'Start with possibles on', 'You can switch them on or off in any game.')}${pick('possAll', 'Possibles show in', [[false, 'Selected cell'], [true, 'Every cell']])}${sw('tidy', 'Tidy notes as I go', 'Placing a number clears it from notes nearby.')}${sw('autoFinish', 'Offer to finish easy endings')}
   <h3>Entering numbers</h3>${pick('numberFirst', 'Pick first', [[false, 'Cell'], [true, 'Number']], S.numberFirst ? 'Tap a number, then every cell it goes in.' : 'Tap a cell, then its number. Hold a number to lock it.')}
   ${pick('pad', 'Number pad', [['row', 'One row'], ['grid', '3×3']])}${sw('counts', 'Show how many are left')}
   <h3>Highlighting</h3>${sw('hlPeers', 'Row, column and box')}${sw('hlSame', 'Matching numbers')}${sw('hlNotes', 'Matching notes')}
@@ -814,8 +866,9 @@ function settings() {
   <div class="set col"><span>Pen colour</span><div class="inks" role="group" aria-label="Pen colour">${['blue', 'green', 'purple', 'pink', 'orange'].map((a) => `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${upper(a)}"><b>9</b></button>`).join('')}</div></div>
   ${pick('digits', 'Number size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']])}${sw('motion', 'Animations')}
   <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sound', 'Sounds')}
-  <h3>App and data</h3><div class="stack">${standalone() ? '' : installEvent || isIOS ? '<button class="btn" data-act="install">Install on this device</button>' : ''}
+  <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}
   <button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
+  <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
   <p class="hintline">Games and stats stay on this device. Nothing is sent anywhere.</p>`, () => { delete sheet.dataset.kind; render(); });
   sheet.dataset.kind = 'settings';
   if (keep) sheet.scrollTop = top;
@@ -833,7 +886,7 @@ const actions = {
   discard: (d) => { const old = games; games = games.filter((x) => x.id !== d.id); save('games', games); games.length ? actions.saved() : closeSheet(); toast('Game deleted.', { label: 'Undo', run: () => { games = old; save('games', games); if (sheetOpen()) actions.saved(); else render(); } }); },
   playDaily: (d) => playDaily(d.k),
   month: (d) => { month = new Date(month.getFullYear(), month.getMonth() + +d.n, 1); render(); },
-  practise: (d) => { closeSheet(); loading('Looking for a good example', () => run('practice', { key: d.k }), (p) => { openGame(p, { kind: 'practice', practice: d.k, values: p.values, elim: p.removed, start: p.values.slice(), startElim: p.removed.slice(), poss: true, usedPoss: true }); toast(`There’s a ${TECHNIQUES.find((t) => t.key === d.k).name.toLowerCase()} on the board. Stuck? Tap Hint.`, null, 5000); }); },
+  practise: (d) => { closeSheet(); loading('Looking for a good example', () => run('practice', { key: d.k }), (p) => { openGame(p, { kind: 'practice', practice: d.k, values: p.values, elim: p.removed, start: p.values.slice(), startElim: p.removed.slice(), poss: true, possAll: true, usedPoss: true }); toast(`There’s a ${TECHNIQUES.find((t) => t.key === d.k).name.toLowerCase()} on the board. Stuck? Tap Hint.`, null, 5000); }); },
   // game
   leave: () => go(g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? 'daily' : 'home'),
   quit: () => { closeSheet(); actions.leave(); }, quitTo: (d) => { closeSheet(); go(d.v); },
@@ -842,18 +895,29 @@ const actions = {
   undo: () => timeTravel('undo', 'redo'), redo: () => timeTravel('redo', 'undo'),
   notes: () => { mode = mode === 'notes' ? 'digit' : 'notes'; paint(); },
   colour: () => { mode = mode === 'colour' ? 'digit' : 'colour'; lock = 0; paint(); },
-  poss: () => { if (paused || g.done) return; g.poss = !g.poss; g.usedPoss ||= g.poss; saveGame(); paint(); },
+  poss: () => {
+    if (paused || g.done || hint) return;
+    g.poss = !g.poss; g.usedPoss ||= g.poss;
+    saveGame(); paint();
+    if (g.poss && !possEverywhere() && !g.possTold) {
+      g.possTold = true;
+      toast(sel.size ? 'Showing what fits in the selected cell.' : 'Select a cell to see what fits.', { label: 'Show all', run: () => setPossAll(true) }, 5000);
+    }
+  },
+  possAll: () => { closeSheet(); setPossAll(!possEverywhere()); },
   key: (d) => { if (held) { held = false; return; } pressKey(+d.d); },
   hint: openHint, hintMore: () => { hint.stage = 2; paint(); }, hintClose: () => { hint = null; paint(); }, hintApply: applyHint,
   menu: () => openSheet(sheetHead(gameTitle(g)) + `<div class="menu">
-    ${g.done ? '' : '<button data-act="doCheck">Check my answers</button><button data-act="fillNotes">Write in all the notes</button><button data-act="clearNotes">Clear all notes</button><button data-act="clearColours">Clear colours</button>'}
+    ${g.done ? '' : `<button data-act="possAll">${possEverywhere() ? 'Show possibles in the selected cell only' : 'Show possibles in every cell'}</button>` + '<button data-act="doCheck">Check my answers</button><button data-act="fillNotes">Write in all the notes</button><button data-act="clearNotes">Clear all notes</button><button data-act="clearColours">Clear colours</button>'}
     ${g.kind === 'practice' ? '' : '<button data-act="sharePuzzle">Share this puzzle</button>'}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show the answer</button>'}</div>`),
   doCheck: () => { closeSheet(); check(); },
   fillNotes: () => { closeSheet(); const c = candidates(g.values, topo()); edit(() => g.values.forEach((v, i) => { if (!v) g.notes[i] = c[i] & ~g.elim[i]; })); g.poss = false; g.usedPoss = true; saveGame(); paint(); },
   clearNotes: () => { closeSheet(); edit(() => { g.notes.fill(0); g.elim.fill(0); }); saveGame(); paint(); },
   clearColours: () => { closeSheet(); edit(() => g.colors.fill(0)); saveGame(); paint(); },
   sharePuzzle: () => { closeSheet(); share('Try this sudoku.', `${baseURL()}#p=${g.given}&v=${g.variant}`); },
-  shareResult: () => share(`I solved ${g.kind === 'daily' ? `the 9×9 daily for ${fromKey(g.date).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}` : 'this 9×9 sudoku'} (${levelById(g.diff).name}) in ${fmt(g.t)}${g.hints ? '' : ', no hints'}.`, `${baseURL()}#p=${g.given}&v=${g.variant}`),
+  shareResult: () => (g.kind === 'daily' ? shareDaily(g.date)
+    : share(resultText({ title: '9×9 Sudoku', diff: g.diff, variant: g.variant, t: g.t, m: g.mistakes, h: g.hints + g.checks, marks: g.marks }, `${baseURL()}#p=${g.given}&v=${g.variant}`))),
+  shareDaily: () => shareDaily(dayKey()),
   askRestart: () => confirmSheet('Start again?', 'Everything you’ve filled in will go, and the timer resets.', 'Start again', restart),
   doRestart: () => { closeSheet(); restart(); },
   askReveal: () => confirmSheet('Show the answer?', 'This ends the game, and it won’t count in your stats.', 'Show it', () => { g.revealed = true; g.values = [...g.solution].map(Number); hint = null; paused = false; win(); }),
@@ -865,8 +929,13 @@ const actions = {
   draftPlay: () => playCustom(draft.vals, draft.variant),
   // settings
   toggle: (d) => { S[d.k] = !S[d.k]; saveSettings(); applyTheme(); if (d.k === 'sound') tone([523, 784]); if (d.k === 'haptics') buzz(20); settings(); $(`[data-k="${d.k}"]`, sheet)?.focus({ preventScroll: true }); },
-  pick: (d) => { S[d.k] = d.v === 'true' ? true : d.v === 'false' ? false : d.k === 'limit' ? +d.v : d.v; saveSettings(); applyTheme(); settings(); $(`[data-k="${d.k}"][data-v="${d.v}"]`, sheet)?.focus({ preventScroll: true }); },
-  install: () => { if (installEvent) { installEvent.prompt(); installEvent = null; closeSheet(); } else openSheet(sheetHead('Install 9×9') + '<ol class="tips"><li>Tap the Share button in Safari.</li><li>Choose <strong>Add to Home Screen</strong>.</li><li>Tap <strong>Add</strong>.</li></ol><p>It then opens full screen and works offline. Your home screen copy keeps its own games, so save a backup first if you want to bring these across.</p>'); },
+  pick: (d) => { if (d.k === 'possAll' && view === 'game') g.possAll = d.v === 'true'; S[d.k] = d.v === 'true' ? true : d.v === 'false' ? false : d.k === 'limit' ? +d.v : d.v; saveSettings(); applyTheme(); settings(); $(`[data-k="${d.k}"][data-v="${d.v}"]`, sheet)?.focus({ preventScroll: true }); },
+  install: async () => {
+    if (!installEvent) return installSheet();
+    const e = installEvent; installEvent = null;
+    closeSheet();
+    try { await e.prompt(); } catch { installSheet(); }
+  },
   backup: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(exportAll())], { type: 'application/json' })); a.download = `9x9-backup-${dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   restore: () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { let ok = false; try { ok = importAll(JSON.parse(await f.files[0].text())); } catch {} if (ok) location.reload(); else toast('That isn’t a 9×9 backup.'); }; f.click(); },
   reset: () => confirmSheet('Erase everything?', 'Your games, stats, streaks and settings will be gone for good.', 'Erase', () => { g = null; view = 'home'; wipe(); location.reload(); }),
@@ -910,7 +979,12 @@ document.addEventListener('keydown', (e) => {
 
 // -------------------------------------------------------------------- start
 
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault(); installEvent = e;
+  if (sheetOpen() && sheet.dataset.kind === 'install') installSheet();
+});
+addEventListener('appinstalled', () => { installEvent = null; if (sheet.dataset.kind === 'install') closeSheet(); toast('Installed. Look for 9×9 with your other apps.'); });
+setTimeout(offerInstall, 1500);
 applyTheme();
 render();
 readHash();
@@ -920,7 +994,10 @@ if (standalone()) navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && isSecureContext) {
   const had = !!navigator.serviceWorker.controller;
   let reloading = false;
+  navigator.serviceWorker.ready.then(() => { offlineReady = true; const p = $('#offline'); if (p) p.textContent = 'Ready to play offline.'; });
   navigator.serviceWorker.register('sw.js').then((reg) => {
+    // Installed apps can stay open for days, so look for updates on return too.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) reg.update().catch(() => {}); });
     const offer = (w) => had && toast('There’s a new version.', { label: 'Update', run: () => { reloading = true; saveGame(); w.postMessage('update'); } }, 15000);
     if (reg.waiting) offer(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => w.state === 'installed' && offer(w)); });

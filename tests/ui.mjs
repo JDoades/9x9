@@ -16,6 +16,7 @@ const url = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch();
 async function run(group, fn) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+  if (group !== 'install') await ctx.addInitScript(() => { localStorage['9x9:installAsked'] ??= Date.now(); });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -55,8 +56,18 @@ const groups = {
       await page.mouse.move(boxes[0].x + 9, boxes[0].y + 9); await page.mouse.down(); for (const b of boxes) await page.mouse.move(b.x + 9, b.y + 9, { steps: 3 }); await page.mouse.up();
       assert.equal(await page.locator('.cell.sel').count(), 3); await key(5).tap(); const x = await game(); assert.ok([0, 1, 2].every((i) => x.values[i] || x.notes[i] & 16)); await act('undo').tap(); await act('notes').tap();
     });
-    await step('possibles fill in and can be crossed off', async () => {
-      await act('poss').tap(); const n = await page.locator('.cell i').count(); assert.ok(n > 80); await shot('possibles');
+  },
+  possibles: async ({ page, ctx, shot, cell, key, act, game, step }) => {
+    await page.locator('[data-d=hard]').click(); await page.locator('#board').waitFor();
+    const g = await game(), e = empties(g);
+    await step('possibles show for the selected cell only', async () => {
+      await cell(e[2]).tap(); await act('poss').tap(); await shot('possibles-one');
+      assert.equal(await page.locator('.cell i').count(), await cell(e[2]).locator('i').count()); assert.ok(await cell(e[2]).locator('i').count());
+      await cell(e[5]).tap(); assert.equal(await cell(e[2]).locator('i').count(), 0); assert.ok(await cell(e[5]).locator('i').count());
+      const d = +(await cell(e[5]).locator('i').first().textContent()); await act('notes').tap(); await key(d).tap(); assert.equal(await cell(e[5]).locator('i.own').count(), 1); await cell(e[2]).tap(); assert.equal(await cell(e[5]).locator('i').count(), 1); await act('undo').tap(); await act('notes').tap();
+    });
+    await step('possibles can show everywhere and be crossed off', async () => {
+      await act('menu').tap(); await act('possAll').tap(); const n = await page.locator('.cell i').count(); assert.ok(n > 80); await shot('possibles');
       await act('notes').tap(); await cell(e[2]).tap(); const d = +(await cell(e[2]).locator('i').first().textContent()); await key(d).tap(); assert.equal(await page.locator('.cell i').count(), n - 1); await key(d).tap(); assert.equal(await page.locator('.cell i').count(), n); await act('notes').tap();
     });
     await step('holding a number locks it', async () => { const d = +g.solution[e[3]], b = await key(d).boundingBox(); await page.mouse.move(b.x + 9, b.y + 9); await page.mouse.down(); await page.waitForTimeout(450); await page.mouse.up(); assert.match(await key(d).getAttribute('class'), /locked/); await cell(e[3]).tap(); assert.equal((await game()).values[e[3]], d); await shot('locked'); if (await page.locator('.key.locked').count()) await key(d).tap(); });
@@ -66,6 +77,7 @@ const groups = {
   },
   finish: async ({ page, ctx, shot, cell, key, act, game, step }) => {
     await page.locator('[data-d=hard]').click(); await page.locator('#board').waitFor();
+    await step('possibles start on one cell', async () => { assert.equal((await game()).possAll, false); });
     await step('hints alone finish the puzzle', async () => {
       let pic = new Set();
       for (let k = 0; k < 300 && !(await page.locator('.result').count()); k++) {
@@ -99,7 +111,25 @@ const groups = {
   settings: async ({ page, ctx, shot, cell, key, act, game, step }) => {
     await step('variants', async () => { for (const v of ['diagonal', 'hyper']) { await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator('[data-d=medium]').tap(); await page.locator('#board').waitFor(); await page.locator('.cell:not(.given)').first().tap(); await shot(v); await act('leave').tap(); } });
     await step('settings and themes', async () => { await act('settings').tap(); await shot('settings'); for (const t of ['paper', 'night', 'black']) { await page.locator(`[data-k=theme][data-v=${t}]`).tap(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), t); } await page.locator('[data-k=theme][data-v=night]').tap(); await page.locator('[data-k=pad][data-v=grid]').tap(); await page.locator('[data-k=errors][data-v=rules]').tap(); await act('closeSheet').tap(); await shot('home-night'); await page.locator('.continue').tap(); await act('poss').tap(); await page.locator('.cell:not(.given)').nth(5).tap(); await shot('night-grid'); });
-    await step('works offline', async () => { await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForTimeout(500); await ctx.setOffline(true); await page.reload(); await page.locator('.continue').waitFor(); await page.locator('[data-d=easy]').tap(); await page.locator('#board').waitFor(); await ctx.setOffline(false); });
+  },
+  install: async ({ page, act, shot, step }) => {
+    await step('a browser tab explains how to install', async () => { await page.locator('#sheet[data-kind=install]').waitFor(); assert.match(await page.locator('#sheet').textContent(), /Add to Home Screen/); await page.waitForTimeout(300); await shot('install'); await act('closeSheet').tap(); await page.reload(); await page.waitForTimeout(1900); assert.equal(await page.locator('#sheet:visible').count(), 0); assert.ok(await page.locator('.text-btn[data-act=install]').isVisible()); });
+  },
+  share: async ({ page, act, cell, key, game, shot, step }) => {
+    await step('a finished daily shares as emoji', async () => {
+      await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; });
+      await page.locator('[data-act=playDaily]').tap(); await page.locator('#board').waitFor();
+      const g = await game(), e = empties(g);
+      await cell(e[0]).tap(); await key((+g.solution[e[0]] % 9) + 1).tap(); // slip in the first cell's box
+      await act('hint').tap(); await act('hintApply').tap();
+      for (const i of e) { if (await page.locator('.result').count()) break; await cell(i).click(); await page.keyboard.press(g.solution[i]); }
+      await page.locator('.result').waitFor(); await page.waitForTimeout(400); await shot('share');
+      await act('shareResult').tap();
+      const { text } = await page.evaluate(() => window.shared); console.log(text.replace(/^/gm, '     | '));
+      const rows = text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)); assert.equal(rows.length, 3);
+      assert.equal([...rows.join('')].filter((c) => c === '🟥').length, 1); assert.match(text, /❌ 1 {2}💡 1/); assert.match(text, /#daily$/); assert.ok(!text.includes(g.given));
+      await act('quitTo').tap(); await act('shareDaily').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
+    });
   },
 };
 const results = await Promise.allSettled(Object.entries(groups).map(([n, fn]) => run(n, fn)));

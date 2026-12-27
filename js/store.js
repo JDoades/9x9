@@ -19,11 +19,11 @@ export function importAll(obj) {
   return true;
 }
 export function wipe() {
-  for (const k of [...KEYS, 'pool']) { delete memory[k]; try { localStorage.removeItem(PRE + k); } catch {} }
+  for (const k of [...KEYS, 'pool', 'installAsked']) { delete memory[k]; try { localStorage.removeItem(PRE + k); } catch {} }
 }
 
 export const DEFAULTS = {
-  errors: 'answers', limit: 0, tidy: true, possDefault: false, autoFinish: true,
+  errors: 'answers', limit: 0, tidy: true, possDefault: false, possAll: false, autoFinish: true,
   numberFirst: false, pad: 'row', counts: true,
   hlPeers: true, hlSame: true, hlNotes: true,
   timer: true, haptics: true, sound: false, awake: true,
