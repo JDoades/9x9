@@ -3,6 +3,7 @@
 // worker, and under Node for tests.
 
 import { ALL, POP, bit, popcount, digitsOf, lowDigit, rowOf, colOf, cellName, list } from './bits.js';
+import { sym } from './symbols.js';
 import { CAGE_TECHNIQUES, makeCages, pruneCage } from './cages.js';
 export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName, list };
 
@@ -259,7 +260,7 @@ function fullHouse(st, topo) {
     if (e.length !== 1 || !st.cand[e[0]]) continue;
     const d = lowDigit(st.cand[e[0]]);
     return { place: { i: e[0], d }, elim: [], cells: e, units: [ui],
-      text: () => `${cellName(e[0])} is the only gap left in ${topo.units[ui].name}, so it takes the missing ${d}.` };
+      text: () => `${cellName(e[0])} is the only gap left in ${topo.units[ui].name}, so it takes the missing ${sym(d)}.` };
   }
 }
 
@@ -273,7 +274,7 @@ const hiddenSingle = (types) => (st, topo) => {
     if (!single) continue;
     const d = lowDigit(single), i = u.cells.find((c) => st.cand[c] & bit(d));
     return { place: { i, d }, elim: [], cells: [i], units: [ui],
-      text: () => `Every other cell in ${u.name} is blocked for ${d}, so the ${d} has to go in ${cellName(i)}.` };
+      text: () => `Every other cell in ${u.name} is blocked for ${sym(d)}, so the ${sym(d)} has to go in ${cellName(i)}.` };
   }
 };
 
@@ -282,7 +283,7 @@ function nakedSingle(st) {
     if (POP[st.cand[i]] !== 1) continue;
     const d = lowDigit(st.cand[i]);
     return { place: { i, d }, elim: [], cells: [i], units: [],
-      text: () => `Every number except ${d} is ruled out for ${cellName(i)}, so ${d} is the only one that fits.` };
+      text: () => `Every number except ${sym(d)} is ruled out for ${cellName(i)}, so ${sym(d)} is the only one that fits.` };
   }
 }
 
@@ -298,7 +299,7 @@ const locked = (fromBox) => (st, topo) => {
         const elim = units[vi].cells.filter((c) => st.cand[c] & b && !cs.includes(c)).map((i) => ({ i, d }));
         if (!elim.length) continue;
         return { elim, cells: cs, digits: [d], units: [ui, vi],
-          text: () => `In ${units[ui].name}, the ${d} can only go in ${names(cs)}. Those cells all sit in ${units[vi].name} as well, so no other cell in ${units[vi].name} can be ${d}.` };
+          text: () => `In ${units[ui].name}, the ${sym(d)} can only go in ${names(cs)}. Those cells all sit in ${units[vi].name} as well, so no other cell in ${units[vi].name} can be ${sym(d)}.` };
       }
     }
   }
@@ -316,7 +317,7 @@ const nakedSubset = (n) => (st, topo) => {
       for (const d of ds) elim.push(...seenByAll(st, topo, cs.filter((c) => st.cand[c] & bit(d)), d, cs));
       if (!elim.length) continue;
       return { elim, cells: cs, digits: ds, units: [ui],
-        text: () => `${names(cs)} have only ${list(ds)} between them. Those ${n} numbers must fill those ${n} cells, so they can come out of every other cell that sees them.` };
+        text: () => `${names(cs)} have only ${list(ds.map(sym))} between them. Those ${n} numbers must fill those ${n} cells, so they can come out of every other cell that sees them.` };
     }
   }
 };
@@ -339,7 +340,7 @@ const hiddenSubset = (n) => (st, topo) => {
       for (const i of cs) for (const d of digitsOf(st.cand[i])) if (!ds.includes(d)) elim.push({ i, d });
       if (!elim.length) continue;
       return { elim, cells: cs, digits: ds, units: [ui],
-        text: () => `In ${topo.units[ui].name}, ${list(ds)} can only go in ${names(cs)}. That uses those cells up, so nothing else can go in them.` };
+        text: () => `In ${topo.units[ui].name}, ${list(ds.map(sym))} can only go in ${names(cs)}. That uses those cells up, so nothing else can go in them.` };
     }
   }
 };
@@ -368,7 +369,7 @@ const fish = (n) => (st, topo) => {
       const cross = digitsOf(m), A = byRow ? 'rows' : 'columns', B = byRow ? 'columns' : 'rows';
       return { elim, cells, digits: [d],
         units: [...ls.map((l) => (byRow ? l : topo.n + l)), ...cross.map((k) => (byRow ? topo.n + k - 1 : k - 1))],
-        text: () => `In ${A} ${list(ls.map((l) => l + 1))}, ${d} only fits in ${B} ${list(cross)}. Those ${A} use up the ${d} in each of those ${B}, so ${d} can go from the rest of them.` };
+        text: () => `In ${A} ${list(ls.map((l) => l + 1))}, ${sym(d)} only fits in ${B} ${list(cross)}. Those ${A} use up the ${sym(d)} in each of those ${B}, so ${sym(d)} can go from the rest of them.` };
     }
   }
 };
@@ -388,7 +389,7 @@ function turbot(st, topo) {
           : (t1 === 'row' && t2 === 'col') || (t1 === 'col' && t2 === 'row') ? 'Two-string kite' : 'Turbot fish';
         return { name, elim, cells: [e1, m1, m2, e2], digits: [d], units: [L.ui, M.ui],
           links: [[e1, d], [m1, d], [m2, d], [e2, d]],
-          text: () => `${topo.units[L.ui].name} and ${topo.units[M.ui].name} each have two places for ${d}. ${cellName(m1)} and ${cellName(m2)} see each other, so they can't both be ${d}. That means at least one of ${names([e1, e2])} is ${d}, and any cell seeing both can't be.` };
+          text: () => `${topo.units[L.ui].name} and ${topo.units[M.ui].name} each have two places for ${sym(d)}. ${cellName(m1)} and ${cellName(m2)} see each other, so they can't both be ${sym(d)}. That means at least one of ${names([e1, e2])} is ${sym(d)}, and any cell seeing both can't be.` };
       }
     }
   }
@@ -405,7 +406,7 @@ function xyWing(st, topo) {
       if (!elim.length) continue;
       const da = lowDigit(ma & mp), db = lowDigit(mb & mp);
       return { elim, cells: [p, a, b], digits: [d], units: [],
-        text: () => `${cellName(p)} is ${da} or ${db}. If it's ${da}, ${cellName(a)} becomes ${d}. If it's ${db}, ${cellName(b)} becomes ${d}. One of them is ${d} either way, so cells that see both can't be.` };
+        text: () => `${cellName(p)} is ${sym(da)} or ${sym(db)}. If it's ${sym(da)}, ${cellName(a)} becomes ${sym(d)}. If it's ${sym(db)}, ${cellName(b)} becomes ${sym(d)}. One of them is ${sym(d)} either way, so cells that see both can't be.` };
     }
   }
 }
@@ -422,7 +423,7 @@ function xyzWing(st, topo) {
       const d = lowDigit(z), elim = seenByAll(st, topo, [p, a, b], d);
       if (!elim.length) continue;
       return { elim, cells: [p, a, b], digits: [d], units: [],
-        text: () => `Whatever ${cellName(p)} turns out to be, one of ${names([p, a, b])} must be ${d}. Any cell that sees all three can't be ${d}.` };
+        text: () => `Whatever ${cellName(p)} turns out to be, one of ${names([p, a, b])} must be ${sym(d)}. Any cell that sees all three can't be ${sym(d)}.` };
     }
   }
 }
@@ -444,7 +445,7 @@ function wWing(st, topo) {
         if (!el.length) continue;
         return { elim: el, cells: [a, p, q, b], digits: [w, z], units: [L.ui],
           links: [[a, w], [p, w], [q, w], [b, w]],
-          text: () => `${names([a, b])} are both ${ds[0]} or ${ds[1]}. In ${topo.units[L.ui].name}, ${w} goes in ${cellName(p)} or ${cellName(q)}, which stops one of the pair being ${w}. So at least one of them is ${z}, and cells seeing both can't be.` };
+          text: () => `${names([a, b])} are both ${sym(ds[0])} or ${sym(ds[1])}. In ${topo.units[L.ui].name}, ${sym(w)} goes in ${cellName(p)} or ${cellName(q)}, which stops one of the pair being ${sym(w)}. So at least one of them is ${sym(z)}, and cells seeing both can't be.` };
       }
     }
   }
@@ -464,7 +465,7 @@ function uniqueRectangle(st, topo) {
     if ((st.cand[odd] & m) !== m || st.cand[odd] === m) continue;
     const ds = digitsOf(m);
     return { elim: ds.map((d) => ({ i: odd, d })), cells: cs, digits: ds, units: [],
-      text: () => `If ${cellName(odd)} were ${ds[0]} or ${ds[1]}, these four cells could be swapped around and the puzzle would have two answers. A proper sudoku has one, so ${cellName(odd)} is neither.` };
+      text: () => `If ${cellName(odd)} were ${sym(ds[0])} or ${sym(ds[1])}, these four cells could be swapped around and the puzzle would have two answers. A proper sudoku has one, so ${cellName(odd)} is neither.` };
   }
 }
 
@@ -483,7 +484,7 @@ function bugPlusOne(st, topo) {
   if (extra.length !== 1) return;
   const d = extra[0];
   return { place: { i: odd, d }, elim: [], cells: [odd], units: [],
-    text: () => `Every unsolved cell has two options except ${cellName(odd)}, which has three. Without the ${d} there, the puzzle would have two answers, so ${cellName(odd)} must be ${d}.` };
+    text: () => `Every unsolved cell has two options except ${cellName(odd)}, which has three. Without the ${sym(d)} there, the puzzle would have two answers, so ${cellName(odd)} must be ${sym(d)}.` };
 }
 
 function colouring(st, topo) {
@@ -509,7 +510,7 @@ function colouring(st, topo) {
       for (const k of [0, 1]) for (const [a, b] of combos(side[k], 2)) {
         if (!topo.sees[a * 81 + b]) continue;
         return { ...base, elim: side[k].map((i) => ({ i, d })),
-          text: () => `Linking the cells where ${d} has two homes splits them into two sets, and one whole set must be true. ${names([a, b])} are in the same set but see each other, so that set is false.` };
+          text: () => `Linking the cells where ${sym(d)} has two homes splits them into two sets, and one whole set must be true. ${names([a, b])} are in the same set but see each other, so that set is false.` };
       }
       const elim = [];
       for (let i = 0; i < 81; i++) {
@@ -517,7 +518,7 @@ function colouring(st, topo) {
         if (side[0].some((c) => topo.sees[i * 81 + c]) && side[1].some((c) => topo.sees[i * 81 + c])) elim.push({ i, d });
       }
       if (elim.length) return { ...base, elim,
-        text: () => `Linking the cells where ${d} has two homes splits them into two sets, and one whole set must be true. ${names(elim.map((e) => e.i))} ${elim.length > 1 ? 'each see' : 'sees'} a cell from both sets, so ${d} can't go there.` };
+        text: () => `Linking the cells where ${sym(d)} has two homes splits them into two sets, and one whole set must be true. ${names(elim.map((e) => e.i))} ${elim.length > 1 ? 'each see' : 'sees'} a cell from both sets, so ${sym(d)} can't go there.` };
     }
   }
 }
@@ -586,15 +587,15 @@ function chain(st, topo) {
   const links = best.path.map((n) => [(n / 10) | 0, n % 10]);
   const oneDigit = links.every(([, d]) => d === links[0][1]);
   const xy = links.every(([i], k) => k % 2 === 0 || links[k - 1][0] === i);
-  const say = ([i, d], k) => `${cellName(i)} ${k % 2 ? 'is' : 'is not'} ${d}`;
+  const say = ([i, d], k) => `${cellName(i)} ${k % 2 ? 'is' : 'is not'} ${sym(d)}`;
   const [first, last] = [links[0], links[links.length - 1]];
   return {
     name: oneDigit ? 'X-chain' : xy ? 'XY-chain' : 'Alternating chain',
     place: best.put, elim: best.elim, links, units: [],
     cells: [...new Set(links.map((l) => l[0]))], digits: [...new Set(links.map((l) => l[1]))],
     text: () => `Suppose ${say(first, 0)}. Then ${links.slice(1).map((l, k) => say(l, k + 1)).join(', so ')}. ` +
-      (best.put ? `That contradicts where we started, so ${cellName(best.put.i)} must be ${best.put.d}.`
-        : `So either ${cellName(first[0])} is ${first[1]} or ${cellName(last[0])} is ${last[1]}, and anything that clashes with both can go.`),
+      (best.put ? `That contradicts where we started, so ${cellName(best.put.i)} must be ${sym(best.put.d)}.`
+        : `So either ${cellName(first[0])} is ${sym(first[1])} or ${cellName(last[0])} is ${sym(last[1])}, and anything that clashes with both can go.`),
   };
 }
 
@@ -614,7 +615,7 @@ function pulse(t, topo) {
       once |= t.cand[c];
     }
     const missing = topo.all & ~(once | placed);
-    if (missing) return { bad: `${u.name} has nowhere for ${lowDigit(missing)}`, badCells: u.cells };
+    if (missing) return { bad: `${u.name} has nowhere for ${sym(lowDigit(missing))}`, badCells: u.cells };
     if (!move && once & ~twice) {
       const hd = lowDigit(once & ~twice);
       move = [u.cells.find((c) => t.cand[c] & bit(hd)), hd];
@@ -651,7 +652,7 @@ function contradiction(st, topo) {
   if (!best) return;
   const { i, d, n, bad, badCells, moves } = best;
   return { elim: [{ i, d }], cells: [i], digits: [d], units: [], trail: { moves, bad, badCells },
-    text: () => `Try ${d} in ${cellName(i)} and follow the forced moves. After ${n} of them, ${bad}. So ${cellName(i)} can't be ${d}.` };
+    text: () => `Try ${sym(d)} in ${cellName(i)} and follow the forced moves. After ${n} of them, ${bad}. So ${cellName(i)} can't be ${sym(d)}.` };
 }
 
 // Ordered easiest first. `level` decides difficulty.

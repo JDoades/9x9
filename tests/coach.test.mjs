@@ -6,6 +6,9 @@ import { LESSONS } from '../js/tour.js';
 import EXAMPLES from '../js/examples.js';
 import { unpackCages } from '../js/cages.js';
 import * as E from '../js/engine.js';
+import { explain, explainWrong } from '../js/explain.js';
+import { PACKS, sym, useSymbols, words } from '../js/symbols.js';
+import { TIPS } from '../js/content.js';
 
 test('the coach remembers what needs hints and forgives what is found', () => {
   const c = {};
@@ -62,6 +65,32 @@ test('every technique has an example that shows it', () => {
     if (step.place) assert.equal(+x.solution[step.place.i], step.place.d, tech.key);
     for (const e of step.elim) assert.notEqual(+x.solution[e.i], e.d, tech.key);
   }
+});
+
+test('with letters or emoji, no hint gives a number away', () => {
+  // What may stay a digit: rows, columns, boxes, and how many of something.
+  const strip = (s) => s.replace(/R\dC\d/g, '').replace(/\b(rows?|columns?|box|window) \d(, \d)*( and \d)?/gi, '').replace(/\b\d+ (more )?(letters?|cells?|emoji)\b/g, '').replace(/After \d+ of them/g, '');
+  const none = new Uint16Array(81);
+  try {
+    for (const kind of ['letters', 'emoji']) {
+      useSymbols(kind, 'food');
+      const check = (s, what) => assert.ok(!/\d|number|undefined/i.test(strip(words(s))), `${what}: ${words(s)}`);
+      for (const tech of E.TECHNIQUES) {
+        const x = EXAMPLES[tech.key], removed = new Array(81).fill(0);
+        if (x.cages) continue; // Killer keeps its numbers
+        const topo = E.topology('classic'), vals = [...x.values].map(Number);
+        x.elim.forEach(([i, m]) => (removed[i] = m));
+        const st = E.makeState(vals, topo, removed), step = E.stepFor(st, topo, tech);
+        check(step.text(), tech.key); check(TIPS[tech.key], tech.key);
+        for (const s of explain(step, vals, st.cand, topo)) check(s.say, tech.key);
+        const i = vals.indexOf(0);
+        for (let d = 1; d <= 9; d++) if (d !== +x.solution[i]) for (const s of explainWrong(i, d, vals, none, topo)) check(s.say, 'why not');
+      }
+    }
+    assert.equal(words('A number and two numbers. Numbers.'), 'An emoji and two emoji. Emoji.');
+    for (const p of Object.values(PACKS)) assert.equal(new Set(p).size, 9);
+  } finally { useSymbols('numbers'); }
+  assert.equal(sym(5), 5); assert.equal(words('A number.'), 'A number.');
 });
 
 // Results and streaks rely on a date always giving the same puzzle.

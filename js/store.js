@@ -28,7 +28,7 @@ export const DEFAULTS = {
   hlPeers: true, hlSame: true, hlNotes: true,
   timer: true, haptics: true, awake: true,
   sounds: true, // was `sound`, and off. The new name lets everyone start with it on
-  theme: 'auto', accent: 'blue', digits: 'normal', motion: true,
+  symbols: 'numbers', pack: 'animals', theme: 'auto', accent: 'blue', digits: 'normal', motion: true,
 };
 
 // ---- generation, off the main thread when the browser allows it

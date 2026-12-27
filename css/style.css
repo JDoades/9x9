@@ -99,7 +99,7 @@ table { width: 100%; border-collapse: collapse; } th { font-size: .85rem; font-w
 ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex; align-items: center; padding: .55rem 0; }
 .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 1rem .8rem; } .badges li { display: flex; gap: .8rem; align-items: center; } .badges li:not(.got) strong { color: var(--soft); }
 .empty { padding: 2rem 0 .5rem; color: var(--soft); }
-.tech { display: flex; align-items: center; gap: 1rem; padding: .7rem 0; } .tech strong .ic { width: .95rem; height: .95rem; color: var(--pen); vertical-align: -.1em; margin-left: .3rem; } .recent .icon-btn { color: var(--pen); margin: -.5rem -.5rem -.5rem .3rem; } .recent .icon-btn .ic { width: 1.2rem; height: 1.2rem; } details { margin-top: 1rem; } summary { font-weight: 650; padding: .7rem 0; color: var(--pen); cursor: pointer; }
+.tech { display: flex; align-items: center; gap: 1rem; padding: .7rem 0; } .tech strong .ic { width: .95rem; height: .95rem; color: var(--pen); vertical-align: -.1em; margin-left: .3rem; } .recent .icon-btn { color: var(--pen); margin: -.5rem 0 -.5rem .3rem; } .recent .icon-btn:last-child { margin-right: -.6rem; } .recent .icon-btn + .icon-btn { margin-left: 0; } .recent .icon-btn .ic { width: 1.2rem; height: 1.2rem; } details { margin-top: 1rem; } summary { font-weight: 650; padding: .7rem 0; color: var(--pen); cursor: pointer; }
 .tips { padding-left: 1.2rem; display: grid; gap: .55rem; } ol.tips { margin: .5rem 0 1rem; }
 
 /* ---- game */
@@ -118,7 +118,7 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 [data-v=six] .cell { grid-template-rows: repeat(2, 1fr); --digit: 58cqw; }
 /* Killer digits and notes sit lower, clear of the cage total. */
 [data-v=killer] .cell { padding: 27% 9% 5%; } [data-v=killer] .cell i { font-size: 24cqw; } [data-v=killer] .cell b { font-size: calc(var(--digit) * .86); margin-top: -7%; }
-.cell[data-win] { --under: var(--win); }
+.cell:where([data-win]) { --under: var(--win); } :where([data-sym=emoji] .given).cell:where([data-win]) { --under: color-mix(in oklab, var(--ink) 12%, var(--win)); }
 .cell b { grid-area: 1 / 1 / -1 / -1; place-self: center; font-size: var(--digit); line-height: 1; font-weight: 500; color: var(--pen); }
 .cell.given b { color: var(--ink); font-weight: 650; }
 .cell i { font-style: normal; font-size: 30cqw; line-height: 1; place-self: center; color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -139,6 +139,11 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .cell .ghost { animation: land .35s cubic-bezier(.2, 1.4, .4, 1) backwards; } @keyframes land { from { transform: scale(.2); opacity: 0; } }
 .cell.src b { background: var(--pen); color: var(--on-pen); border-radius: 50%; width: 1.28em; height: 1.28em; display: grid; place-items: center; font-size: calc(var(--digit) * .92); z-index: 1; }
 .cell.blocked::after { content: ''; position: absolute; inset: 30%; background: linear-gradient(45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%), linear-gradient(-45deg, #0000 43%, var(--bad) 43% 57%, #0000 57%); animation: land .3s .35s backwards; }
+/* Emoji can't take the pen colour, so the printed ones sit on a tint instead. */
+:where([data-sym=emoji]) :where(.cell.given) { --under: color-mix(in oklab, var(--ink) 9%, var(--board)); }
+[data-sym=emoji] .cell b { font-size: calc(var(--digit) * .86); } [data-sym=emoji] .cell.src b { font-size: calc(var(--digit) * .74); width: 1.4em; height: 1.4em; }
+[data-sym=emoji] .cell i { font-size: 22cqw; } [data-sym=emoji] .cell i:is(.k, .koff) { font-size: 20cqw; width: 1.45em; height: 1.45em; border-radius: .35em; } [data-sym=emoji] .cell i:not(.own, .k, .koff, .x) { opacity: .72; }
+[data-sym=emoji] .key b { font-size: clamp(1.25rem, 6vw, 1.75rem); }
 .cell.trial { outline: 2px dashed var(--pen); outline-offset: -4px; }
 .cell.unsure { outline: 2.5px dashed #c98500; outline-offset: -4px; }
 .cell.now { box-shadow: inset 0 0 0 2.5px var(--pen); }

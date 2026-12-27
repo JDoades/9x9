@@ -2,6 +2,7 @@
 // Pure data: app.js draws the scenes, and tests can check them without a page.
 import { bit, digitsOf, follow, makeState } from './engine.js';
 import { cageState, fits } from './cages.js';
+import { sym, an } from './symbols.js';
 
 const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const upper = (s) => s[0].toUpperCase() + s.slice(1);
@@ -34,14 +35,14 @@ export function explain(step, vals, cand, topo) {
   if (key === 'fullHouse') {
     const u = units[step.units[0]];
     scene(`Look at ${u.name}. It has one gap left.`, { tint: u.cells, beams: [{ unit: step.units[0], at: place.i }] });
-    scene(`The only number missing is ${place.d}.`, { ghosts: [[place.i, place.d]], focus: [place.i] });
+    scene(`The only number missing is ${sym(place.d)}.`, { ghosts: [[place.i, place.d]], focus: [place.i] });
     return scenes;
   }
 
   if (key === 'hiddenSingleBox' || key === 'hiddenSingle') {
     const { i: target, d } = place, u = units[step.units[0]];
     let left = u.cells.filter((c) => !vals[c] && c !== target);
-    scene(`Where can ${d} go in ${u.name}?`, { tint: u.cells });
+    scene(`Where can ${sym(d)} go in ${u.name}?`, { tint: u.cells });
     let beams = [], src = [], blocked = [];
     // Fewest lines that explain every blocked cell, biggest first.
     while (left.length) {
@@ -52,18 +53,17 @@ export function explain(step, vals, cand, topo) {
       }
       if (!best) break;
       const { s, ui, hit } = best;
-      const lead = beams.length ? 'There’s another' : 'There’s already a';
       beams = [...beams, { unit: ui, at: s }]; src = [...src, s]; blocked = [...blocked, ...hit];
       left = left.filter((c) => !hit.includes(c));
-      scene(`${beams.length > 1 ? lead : d === 8 ? 'There’s already an' : lead} ${d} in ${units[ui].name}. That rules out ${hit.length === 1 ? 'one cell' : `${hit.length} cells`}.`, { beams, src, blocked });
+      scene(`${beams.length > 1 ? `There’s another ${sym(d)}` : `There’s already ${an(d)}`} in ${units[ui].name}. That rules out ${hit.length === 1 ? 'one cell' : `${hit.length} cells`}.`, { beams, src, blocked });
     }
     const caged = left.filter((c) => topo.cages && !(cageRoom(c) & bit(d)));
     if (caged.length) {
       blocked = [...blocked, ...caged]; left = left.filter((c) => !caged.includes(c));
-      scene(`${d} doesn’t fit in ${caged.length === 1 ? 'this cage' : 'these cages'}, going by ${caged.length === 1 ? 'its total' : 'their totals'} and what’s inside.`, { blocked, cages: [...new Set(caged.map((c) => topo.cageOf[c]))] });
+      scene(`${sym(d)} doesn’t fit in ${caged.length === 1 ? 'this cage' : 'these cages'}, going by ${caged.length === 1 ? 'its total' : 'their totals'} and what’s inside.`, { blocked, cages: [...new Set(caged.map((c) => topo.cageOf[c]))] });
     }
-    if (left.length) scene(`${d} was crossed off ${left.length === 1 ? 'this cell' : 'these cells'} earlier.`, { blocked: [...blocked, ...left] });
-    scene(`One cell is left, so that’s where the ${d} goes.`, { cages: [], focus: [target], ghosts: [[target, d]] });
+    if (left.length) scene(`${sym(d)} was crossed off ${left.length === 1 ? 'this cell' : 'these cells'} earlier.`, { blocked: [...blocked, ...left] });
+    scene(`One cell is left, so that’s where the ${sym(d)} goes.`, { cages: [], focus: [target], ghosts: [[target, d]] });
     return scenes;
   }
 
@@ -78,17 +78,17 @@ export function explain(step, vals, cand, topo) {
       const ui = pool.shift(), src = fresh(ui);
       if (!src.length) break;
       src.forEach((c) => (gone |= bit(vals[c])));
-      scene(`${upper(units[ui].name)} already has ${list(src.map((c) => vals[c]).sort())}.`, { beams: [{ unit: ui, at: i }], src, struck: { [i]: gone } });
+      scene(`${upper(units[ui].name)} already has ${list(src.map((c) => vals[c]).sort().map(sym))}.`, { beams: [{ unit: ui, at: i }], src, struck: { [i]: gone } });
     }
     const tight = topo.cages ? topo.all & ~gone & ~cageRoom(i) : 0;
     if (tight) {
       const { sum, used, open } = cageState(topo.cageOf[i], vals);
       gone |= tight;
-      scene(`${used ? 'The rest of this cage' : 'This cage'} has to make ${sum} from ${open.length} cells, so ${list(digitsOf(tight))} can’t fit.`, { beams: [], src: [], cages: [topo.cageOf[i]], struck: { [i]: gone } });
+      scene(`${used ? 'The rest of this cage' : 'This cage'} has to make ${sum} from ${open.length} cells, so ${list(digitsOf(tight).map(sym))} can’t fit.`, { beams: [], src: [], cages: [topo.cageOf[i]], struck: { [i]: gone } });
     }
     const rest = topo.all & ~gone & ~bit(d);
-    if (rest) scene(`${list(digitsOf(rest))} ${digitsOf(rest).length === 1 ? 'was' : 'were'} crossed off earlier.`, { beams: [], src: [], struck: { [i]: gone | rest } });
-    scene(`Only ${d} is left.`, { cages: [], beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
+    if (rest) scene(`${list(digitsOf(rest).map(sym))} ${digitsOf(rest).length === 1 ? 'was' : 'were'} crossed off earlier.`, { beams: [], src: [], struck: { [i]: gone | rest } });
+    scene(`Only ${sym(d)} is left.`, { cages: [], beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
     return scenes;
   }
 
@@ -128,7 +128,7 @@ export function explain(step, vals, cand, topo) {
 
   if (key === 'chain') {
     const L = step.links, name = (i) => `R${((i / 9) | 0) + 1}C${(i % 9) + 1}`;
-    L.forEach(([i, d], k) => scene(k ? `Then ${name(i)} ${k % 2 ? 'must be' : 'can’t be'} ${d}.` : `Suppose ${name(i)} isn’t ${d}.`,
+    L.forEach(([i, d], k) => scene(k ? `Then ${name(i)} ${k % 2 ? 'must be' : 'can’t be'} ${sym(d)}.` : `Suppose ${name(i)} isn’t ${sym(d)}.`,
       { links: k + 1, focus: [...new Set(L.slice(0, k + 1).map((l) => l[0]))], notes: masks(L.slice(0, k + 1).map((l) => l[0]), (c) => cand[c]), now: i }));
     scene(say[say.length - 1], { ...end, notes });
     return scenes;
@@ -136,10 +136,10 @@ export function explain(step, vals, cand, topo) {
 
   if (key === 'contradiction') {
     const { i, d } = step.elim[0], { moves, badCells, bad } = step.trail;
-    scene(`Suppose this cell is ${d}.`, { focus: [i], ghosts: [[i, d]] });
+    scene(`Suppose this cell is ${sym(d)}.`, { focus: [i], ghosts: [[i, d]] });
     if (moves.length) scene(moves.length === 1 ? 'That forces one more number.' : `That forces ${moves.length} more numbers, one after another.`, { ghosts: [[i, d], ...moves] });
     scene(`Now ${bad}.`, { bad: badCells });
-    scene(`It can’t work, so ${d} comes out of this cell.`, { bad: [], ghosts: [], notes, struck: cut });
+    scene(`It can’t work, so ${sym(d)} comes out of this cell.`, { bad: [], ghosts: [], notes, struck: cut });
     return scenes;
   }
 
@@ -180,8 +180,8 @@ export function explainWrong(i, d, vals, removed, topo) {
   const twin = peers[i].find((p) => vals[p] === d);
   if (twin != null) {
     const ui = unitsOf[i].find((u) => units[u].cells.includes(twin));
-    if (ui == null) scene(`This cage already has a ${d}, and numbers can’t repeat in a cage.`, { cages: [topo.cageOf[i]], src: [twin] });
-    else scene(`${upper(units[ui].name)} already has ${d === 8 ? 'an' : 'a'} ${d}, and it can only have one.`, { beams: [{ unit: ui, at: twin }], src: [twin] });
+    if (ui == null) scene(`This cage already has ${an(d)}, and numbers can’t repeat in a cage.`, { cages: [topo.cageOf[i]], src: [twin] });
+    else scene(`${upper(units[ui].name)} already has ${an(d)}, and it can only have one.`, { beams: [{ unit: ui, at: twin }], src: [twin] });
     return scenes;
   }
   const cage = topo.cageOf?.[i];
@@ -189,20 +189,20 @@ export function explainWrong(i, d, vals, removed, topo) {
     const { sum, used, open } = cageState(cage, vals), others = open.length - 1;
     if (!(fits(open.length, sum, used) & bit(d))) {
       scene(`This cage has to add up to ${cage.sum}.`, { cages: [cage], src: cage.cells.filter((c) => vals[c]) });
-      scene(!others ? `With ${d} here it would make ${cage.sum - sum + d}.` : sum - d < 1 ? `With ${d} here there’s nothing left for the other ${others === 1 ? 'cell' : `${others} cells`}.`
-        : `With ${d} here, the other ${others === 1 ? 'cell' : `${others} cells`} would have to make ${sum - d}, and there’s no way to do that.`);
+      scene(!others ? `With ${sym(d)} here it would make ${cage.sum - sum + d}.` : sum - d < 1 ? `With ${sym(d)} here there’s nothing left for the other ${others === 1 ? 'cell' : `${others} cells`}.`
+        : `With ${sym(d)} here, the other ${others === 1 ? 'cell' : `${others} cells`} would have to make ${sum - d}, and there’s no way to do that.`);
       return scenes;
     }
   }
   const st = makeState(vals, topo, removed);
   const t = follow(st, topo, i, d) || follow(st, topo, i, d, 90, 3) || follow(st, topo, i, d, 90, 5);
   if (!t) {
-    scene(`${d} doesn’t break a rule yet, but it leads to a dead end further on. This puzzle has one answer, and it isn’t ${d} here.`);
+    scene(`${sym(d)} doesn’t break a rule yet, but it leads to a dead end further on. This puzzle has one answer, and it isn’t ${sym(d)} here.`);
     return scenes;
   }
-  scene(`Nothing clashes with this ${d} yet. Suppose it’s right and see what follows.`, { now: i });
+  scene(`Nothing clashes with this ${sym(d)} yet. Suppose it’s right and see what follows.`, { now: i });
   if (t.moves.length) scene(`${t.helped ? 'After some crossing off, that' : 'That'} forces ${t.moves.length === 1 ? 'one more number' : `${t.moves.length} more numbers, one after another`}.`, { ghosts: t.moves });
   scene(`Now ${t.bad}.`, { bad: t.badCells });
-  scene(`So this can’t be ${d}.`, { ghosts: [], bad: [], now: i });
+  scene(`So this can’t be ${sym(d)}.`, { ghosts: [], bad: [], now: i });
   return scenes;
 }

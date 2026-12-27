@@ -142,6 +142,48 @@ const groups = {
       const rows = text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)); assert.equal(rows.length, 3);
       assert.equal([...rows.join('')].filter((c) => c === '🟥').length, 1); assert.match(text, /❌ 1 {2}💡 1/); assert.match(text, /#daily=\d{4}-\d\d-\d\d\.medium$/); assert.ok(!text.includes(g.given));
       await act('moreDaily').tap(); await act('shareDay').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
+      await page.locator('#tabs [data-v=stats]').tap(); await act('shareRecord').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text, 'the same from Stats');
+      const [a, b] = await Promise.all(['replay', 'shareRecord'].map((x) => page.locator(`.recent [data-act=${x}]`).first().boundingBox())); assert.ok(a.x + a.width <= b.x + 0.5 && a.width >= 40 && b.width >= 40, 'room for a thumb'); await page.locator('.recent').scrollIntoViewIfNeeded(); await shot('stats-share');
+      // Games from before grids were kept: rebuilt from the replay if there is one, left out if not.
+      const from = async (r) => { await page.evaluate((x) => { localStorage['9x9:records'] = JSON.stringify([x]); }, r); await page.reload(); await page.locator('#tabs [data-v=stats]').tap(); await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await act('shareRecord').tap(); return (await page.evaluate(() => window.shared)).text; };
+      const old = { d: 'medium', v: 'classic', t: 300, m: 1, h: 1, at: Date.now() };
+      assert.deepEqual((await from({ ...old, id: g.id })).split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)), rows); assert.doesNotMatch(await from({ ...old, id: 'gone' }), /🟩|undefined|Can you/);
+    });
+  },
+  symbols: async ({ page, act, at, key, game, start, fill, shot, step }) => {
+    const use = async (k, v) => { await page.locator(`[data-act=pick][data-k=${k}][data-v=${v}]`).tap(); };
+    const { PACKS } = await import('../js/symbols.js'), board = () => page.locator('#board').textContent();
+    const plain = (s) => s.replace(/R\dC\d|(rows?|columns?|box) \d|\d+ (more )?\w+/gi, '');
+    let g;
+    await step('letters on the board, the pad and in hints', async () => {
+      await act('settings').tap(); await use('symbols', 'letters'); await shot('symbols-settings'); await act('closeSheet').tap();
+      g = await start('medium'); assert.match(await board(), /^[A-I\s]+$/); assert.equal(await page.locator('.key b').allTextContents().then((x) => x.join('')), 'ABCDEFGHI');
+      assert.equal(await page.locator('#board').textContent().then((x) => x.replace(/\s/g, '')), [...g.given].filter((c) => c !== '0').map((c) => 'ABCDEFGHI'[c - 1]).join(''));
+      const [i, j] = empties(g); await at(i).tap(); await page.keyboard.press('abcdefghi'[g.solution[i] - 1]); assert.equal((await game()).values[i], +g.solution[i]);
+      await at(j).tap(); await key((+g.solution[j] % 9) + 1).tap(); await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /^Why not [A-I]\?$/); await act('hintApply').tap();
+      await act('hint').tap(); await act('hintMore').tap(); assert.doesNotMatch(plain(await page.locator('#hintbox p').textContent()), /\d|number/);
+    });
+    await step('switching to emoji in the middle of a game', async () => {
+      await act('hintClose').tap(); await act('menu').tap(); await act('settings').tap(); await use('symbols', 'emoji'); await use('pack', 'silly'); await act('closeSheet').tap();
+      const text = await board(); assert.doesNotMatch(text, /[A-I0-9]/); assert.ok(PACKS.silly.some((x) => text.includes(x))); assert.deepEqual(await page.locator('.key b').allTextContents(), PACKS.silly);
+      const wide = await page.evaluate(() => [...document.querySelectorAll('.cell b, .key b')].filter((b) => { const r = b.getBoundingClientRect(), o = b.parentElement.getBoundingClientRect(); return r.width > o.width || r.height > o.height; }).length); assert.equal(wide, 0);
+      const tint = (i) => at(i).evaluate((c) => getComputedStyle(c).backgroundColor), e = empties(g); await at(e[1]).tap(); await key(+g.solution[e[1]]).tap(); await page.keyboard.press('Escape');
+      const far = [...g.given].findIndex((c, i) => c !== '0' && Math.floor(i / 9) > 5 && i % 9 > 5); assert.notEqual(await tint(far), await tint(e.at(-1)), 'printed ones stand out');
+      await shot('symbols-emoji');
+    });
+    await step('emoji win, and the shared result is the usual one', async () => {
+      await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await fill(g); await page.locator('.result').waitFor(); await act('shareResult').tap();
+      const { text } = await page.evaluate(() => window.shared); assert.ok(text.includes(`#p=${g.given}`)); assert.equal(text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)).length, 3);
+      await act('replay').tap(); await page.locator('#film').waitFor(); assert.doesNotMatch(await board(), /[0-9]/); await act('leave').tap(); await page.locator('.result').waitFor(); await act('quit').tap();
+    });
+    await step('Killer and the lessons keep their numbers', async () => {
+      await start('easy', 'killer'); assert.deepEqual((await page.locator('.key b').allTextContents()).join(''), '123456789'); await act('leave').tap();
+      await page.locator('#tabs [data-v=learn]').tap(); await act('tour').tap(); await page.locator('#board').waitFor(); assert.match(await board(), /^[0-9?\s]+$/); await act('leave').tap();
+    });
+    await step('colours show on Hyper’s shaded boxes', async () => {
+      if (!(await page.locator('[data-act=variant]').count())) await page.locator('#tabs [data-v=home]').tap();
+      await start('medium', 'hyper'); const look = () => at(10).evaluate((c) => getComputedStyle(c).getPropertyValue('--under').trim()), was = await look();
+      await at(10).tap(); await act('colour').tap(); await key(4).tap(); assert.notEqual(await look(), was);
     });
   },
   hints: async ({ page, daily, act, shot, step }) => {
@@ -273,7 +315,7 @@ const groups = {
       const mine = await start(d, v); await fill(mine); await page.locator('.result').waitFor(); await act('shareResult').tap(); const { text } = await page.evaluate(() => window.shared), link = text.match(/http\S+$/)[0]; assert.match(text, /Can you beat that\?/); assert.match(link, /&c=\d+\.0$/);
       await page.goto('about:blank'); await page.goto(link); await page.locator('#sheet h2').waitFor(); assert.match(await page.locator('#sheet h2').textContent(), /Can you beat \d+:\d\d\?/); await page.waitForTimeout(300); await shot(`challenge-${v}`); assert.equal(await page.locator('#board').count(), 0);
       await page.locator('#yes').tap(); const g = await game(); assert.equal(g.given, mine.given); assert.equal(g.solution, mine.solution); assert.equal(g.kind, 'challenge'); assert.match(await page.locator('#sub').textContent(), /Beat/);
-      await mock(); await fill(g); await page.locator('.result').waitFor(); assert.match(await page.locator('.result').textContent(), /beat|heat|stands/i); await act('shareResult').tap(); assert.match((await page.evaluate(() => window.shared)).text, /beat|heat|win/i); await act('quit').tap();
+      await mock(); await fill(g); await page.locator('.result').waitFor(); assert.match(await page.locator('.result').textContent(), /beat|heat|stands/i); await act('shareResult').tap(); const reply = (await page.evaluate(() => window.shared)).text; assert.match(reply, /beat|heat|win/i); assert.equal(reply.split('\n').filter((l) => /^[🟩🟨🟥]+$/u.test(l)).length, 3, reply); await act('quit').tap();
     });
     await step('broken links are turned away', async () => { for (const h of ['p=123&v=classic', `p=${'0'.repeat(81)}&v=killer&k=rubbish`, `p=${'9'.repeat(36)}&v=six`, `p=${'1'.repeat(81)}&v=classic&c=50.0`]) { await page.goto('about:blank'); await page.goto(`${url}#${h}`); await page.locator('#toast.on').waitFor(); assert.equal(await page.locator('#board').count(), 0); } });
   },
@@ -304,7 +346,7 @@ const groups = {
       for (const [i, d] of [[15, 8], [64, 7]]) { assert.equal(await page.locator('.key.spent').count(), 0); await key(d).tap(); assert.equal((await game()).values[i], d); await next(); }
       assert.match(await says(), /only rule/); await next(); await fits('learn-6'); await key(1).tap(); assert.match(await says(), /already a 1 in this row/); await key(4).tap(); await next(); await key(1).tap(); await next(); await key(2).tap(); assert.match(await says(), /already a 2 in this column/); await key(9).tap(); await next(); });
     await step('leaving and coming back keeps the place', async () => { assert.equal(await n(), '9 of 9'); await act('leave').tap(); await page.reload(); await page.locator('.continue').tap(); assert.equal(await n(), '9 of 9'); await fits('learn-9'); });
-    await step('the rest is theirs, with only three tools', async () => { assert.equal(await page.locator('.tool:visible').count(), 3); assert.equal(await page.locator('.clock:visible, .key small:visible, #sub:visible').count(), 0); await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); await at(2).tap(); await key(9).tap(); await page.locator('#toast.on', { hasText: 'already a 9 in this row' }).waitFor(); await shot('learn-slip'); await key(8).tap(); assert.equal((await game()).values[2], 8); await at(25).tap(); await act('hint').tap(); await page.waitForTimeout(500); await shot('learn-hint'); await act('hintMore').tap(); await page.waitForTimeout(900); await shot('learn-hint2'); await act('hintClose').tap(); await fill(await game()); await page.locator('.result', { hasText: 'You did it!' }).waitFor(); await shot('learn-done'); });
+    await step('the rest is theirs, with only three tools', async () => { assert.equal(await page.locator('.tool:visible').count(), 3); assert.equal(await page.locator('.clock:visible, .key small:visible, #sub:visible').count(), 0); await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); await at(2).tap(); await key(9).tap(); await page.locator('#toast.on', { hasText: 'already a 9 in this row' }).waitFor(); await shot('learn-slip'); await key(8).tap(); assert.equal((await game()).values[2], 8); await at(25).tap(); await act('hint').tap(); await page.waitForTimeout(500); await shot('learn-hint'); await act('hintMore').tap(); await page.waitForTimeout(900); await shot('learn-hint2'); await act('hintClose').tap(); await fill(await game()); await page.locator('.result', { hasText: 'You did it!' }).waitFor(); await shot('learn-done'); await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await act('shareFirst').tap(); assert.match((await page.evaluate(() => window.shared)).text, /^I just solved my first sudoku! 🎉\nhttp\S+$/); });
     await step('the second lesson waits for each tool to be tried', async () => {
       await act('tour').tap(); await page.locator('#guide').waitFor(); assert.equal(await n(), '1 of 7'); await fits('tools-1'); await at(70).tap(); await key(8).tap(); assert.equal(await n(), '2 of 7'); await fits('tools-2');
       await act('notes').tap(); assert.equal(await n(), '3 of 7'); await key(2).tap(); await key(4).tap(); assert.equal(await n(), '4 of 7'); await shot('tools-4'); await act('notes').tap(); assert.equal(await n(), '5 of 7'); await act('poss').tap(); assert.equal(await n(), '6 of 7'); await act('hint').tap(); await act('hintClose').tap(); assert.equal(await n(), '7 of 7'); await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0);

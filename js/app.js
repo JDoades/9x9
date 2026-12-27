@@ -9,6 +9,7 @@ import { LESSONS } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 import { RELEASE } from './version.js';
+import { sym, an, words, symbols, useSymbols, PACKS } from './symbols.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app'), tabs = $('#tabs'), sheetWrap = $('#sheet-wrap'), sheet = $('#sheet'), toastEl = $('#toast');
@@ -135,7 +136,7 @@ let toastTimer;
 function toast(msg, action, ms = action ? 9000 : 3200) {
   clearTimeout(toastTimer);
   toastEl.innerHTML = `<span></span>${action ? `<button>${action.label}</button>` : ''}`;
-  toastEl.firstChild.textContent = msg;
+  toastEl.firstChild.textContent = words(msg);
   if (action) toastEl.lastChild.onclick = () => { hideToast(); action.run(); };
   toastEl.classList.add('on');
   toastTimer = setTimeout(hideToast, ms);
@@ -205,6 +206,7 @@ function go(v) {
   scrollTo(0, 0);
 }
 function render() {
+  dress();
   document.body.dataset.view = view;
   const full = onBoard() || view === 'create';
   tabs.hidden = full;
@@ -297,7 +299,7 @@ function viewStats() {
     const a = rs.filter((r) => r.d === l.id);
     return `<tr class="${a.length ? '' : 'none'}"><td>${l.name}</td><td>${a.length}</td><td>${a.length ? fmt(Math.min(...a.map((r) => r.t))) : '–'}</td><td>${a.length ? fmt(a.reduce((x, r) => x + r.t, 0) / a.length) : '–'}</td></tr>`;
   }).join('')}</tbody></table>
-  <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${r.id && replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}</li>`).join('')}</ul>`
+  <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${r.id && replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}<button class="icon-btn" data-act="shareRecord" data-n="${records.indexOf(r)}" aria-label="Share this ${levelById(r.d).name}">${icon('share')}</button></li>`).join('')}</ul>`
     : '<p class="empty">Nothing here yet. Finish a puzzle and your times will show up.</p>'}
   <h2 class="section">Badges <small>${Object.keys(badges).length} of ${BADGES.length}</small></h2>
   <ul class="badges">${BADGES.map((b) => `<li class="${badges[b.id] ? 'got' : ''}">${dots(badges[b.id] ? 9 : 0)}<span><strong>${b.name}</strong><span>${b.how}</span></span></li>`).join('')}</ul>`;
@@ -386,7 +388,7 @@ function bindBoard() {
   // Screen readers send a click with no pointer behind it.
   b.onclick = (e) => { const c = e.target.closest('.cell'); if (c && e.detail === 0) tapCell(+c.dataset.i); };
 }
-const notesHTML = (mask, cls) => digitsOf(mask).map((d) => `<i class="n${d} ${cls ? cls(d) : ''}">${d}</i>`).join('');
+const notesHTML = (mask, cls) => digitsOf(mask).map((d) => `<i class="n${d} ${cls ? cls(d) : ''}">${sym(d)}</i>`).join('');
 function setCell(i, cls, inner, label) {
   const key = `${cls}|${inner}`;
   if (cellKeys[i] === key) return;
@@ -464,11 +466,17 @@ function playDaily(k, variant, diff) {
   loading('Fetching the day’s puzzle', () => takePuzzle(poolKey(k, variant, diff), dailyArgs(k, variant, diff)), (p) => { openGame(p, { kind: 'daily', date: k, replay: !!solvedOn(k, variant, diff) }); topUp(); });
 }
 /** A position to look at rather than play. */
+/** Killer needs numbers to add up, and the lessons talk about numbers. */
+function dress() {
+  const was = sym(1);
+  useSymbols(onBoard() && g.variant !== 'killer' && g.kind !== 'tour' ? S.symbols : 'numbers', S.pack);
+  if (was !== sym(1) && view === 'game') hint = null; // its words were written for the old ones
+}
 const demo = (p, extra) => ({ variant: p.variant, diff: p.diff, given: p.given, solution: p.solution, cages: p.cages, values: [...p.given].map(Number), notes: zeros(), elim: zeros(), colors: zeros(), undo: [], redo: [], t: 0, done: true, demo: true, ...extra });
 const backBar = (title, right = '') => `<header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button><div class="title"><strong>${title}</strong><span id="sub"></span></div>${right}</header>`;
 
 function viewGame() {
-  app.innerHTML = `<div class="game" data-pad="${S.pad}" ${stopNow() ? 'data-guide' : ''} ${g.lesson === 'rules' ? 'data-simple' : ''}>
+  app.innerHTML = `<div class="game" data-sym="${symbols}" data-pad="${S.pad}" ${stopNow() ? 'data-guide' : ''} ${g.lesson === 'rules' ? 'data-simple' : ''}>
   <header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>${gameTitle(g)}</strong><span id="sub"></span></div>
     <button class="clock num" id="clock" data-act="pause" ${S.timer ? '' : 'hidden'}></button>
@@ -558,9 +566,9 @@ function paint() {
     }
     if ((v === g.values[i] && isBad(i)) || hint?.bad?.includes(i) || sc?.bad?.includes(i)) cls.push('bad');
     let inner = '';
-    if (v) inner = `<b>${v}</b>`;
+    if (v) inner = `<b>${sym(v)}</b>`;
     else if (stop?.at === i && !hint) inner = '<b class="ask">?</b>';
-    else if (ghosts.has(i)) inner = `<b class="ghost" style="animation-delay:${ghosts.get(i)[1] * 220}ms">${ghosts.get(i)[0]}</b>`;
+    else if (ghosts.has(i)) inner = `<b class="ghost" style="animation-delay:${ghosts.get(i)[1] * 220}ms">${sym(ghosts.get(i)[0])}</b>`;
     else {
       const peek = g.poss && !all && !hint && sel.has(i);
       const mask = sc?.notes?.[i] || all ? sc?.notes?.[i] || cands[i] & ~g.elim[i] : peek ? (cands[i] & ~g.elim[i]) | g.notes[i] : g.notes[i];
@@ -568,7 +576,7 @@ function paint() {
         ? (sc?.struck?.[i] & bit(d) ? 'x' : linkAt[`${i}:${d}`] || (sc?.key?.[i] & bit(d) && !sc.links ? 'k' : ''))
         : d === active && S.hlNotes ? 'k' : peek && g.notes[i] & bit(d) ? 'own' : ''));
     }
-    setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}${t.cages ? `, cage of ${t.cageOf[i].sum}` : ''}`);
+    setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${sym(v) || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}${t.cages ? `, cage of ${t.cageOf[i].sum}` : ''}`);
   }
   overlay.innerHTML = sc ? drawScene(step, sc, t) : t.cages && one >= 0 && !hint ? `<path class="cage hot" d="${cagePath(t.cageOf[one])}"/>` : '';
   if (view === 'replay') paintFilm();
@@ -605,8 +613,8 @@ function paint() {
   for (const k of $('#pad').children) {
     const d = +k.dataset.d, left = t.n - countOf(d), colour = mode === 'colour', clear = d === t.n;
     k.className = `key${colour ? clear ? ' clear' : ` c${d}` : ''}${!colour && lock === d ? ' locked' : ''}${!colour && (led() ? slip && [...lit].some((i) => g.values[i] === d) : left <= 0) ? ' spent' : ''}`;
-    k.innerHTML = colour ? (clear ? icon('close') : '') : `<b>${d}</b>${S.counts && left > 0 ? `<small>${left}</small>` : ''}`;
-    k.setAttribute('aria-label', colour ? (clear ? 'Remove colour' : `Colour ${d}`) : `${d}, ${Math.max(0, left)} left${lock === d ? ', locked' : ''}`);
+    k.innerHTML = colour ? (clear ? icon('close') : '') : `<b>${sym(d)}</b>${S.counts && left > 0 ? `<small>${left}</small>` : ''}`;
+    k.setAttribute('aria-label', colour ? (clear ? 'Remove colour' : `Colour ${d}`) : `${sym(d)}, ${Math.max(0, left)} left${lock === d ? ', locked' : ''}`);
   }
 }
 
@@ -697,7 +705,7 @@ function note(d, cells) {
   const b = bit(d);
   if (possEverywhere()) {
     const c = candidates(g.values, topo()), live = cells.filter((i) => c[i] & b);
-    if (!live.length) { toast(`${d} is already ruled out there.`); nudge(cells[0]); return paint(); }
+    if (!live.length) { toast(`${sym(d)} is already ruled out there.`); nudge(cells[0]); return paint(); }
     const restore = live.some((i) => g.elim[i] & b);
     edit(() => live.forEach((i) => { g.elim[i] = restore ? g.elim[i] & ~b : g.elim[i] | b; }));
     if (!restore) live.forEach((i) => goalCheck(i, d));
@@ -832,7 +840,7 @@ function win() {
   if (g.beat) note = t < g.beat.t ? `You beat ${fmt(g.beat.t)} by ${fmt(g.beat.t - t)}.` : t === g.beat.t ? `A dead heat with ${fmt(g.beat.t)}.` : `${fmt(g.beat.t)} still stands. You were ${fmt(t - g.beat.t)} behind.`;
   if (ranked()) {
     const prev = bestTime(g.diff, g.variant);
-    const rec = { id: g.id, d: g.diff, v: g.variant, t, m: g.mistakes, h: help, p: g.usedPoss ? 1 : 0, at: Date.now(), ...(g.kind === 'daily' ? { k: g.date } : {}) };
+    const rec = { id: g.id, d: g.diff, v: g.variant, t, m: g.mistakes, h: help, p: g.usedPoss ? 1 : 0, b: g.marks?.join(''), at: Date.now(), ...(g.kind === 'daily' ? { k: g.date } : {}) };
     records.push(rec);
     records = records.slice(-2000);
     save('records', records);
@@ -861,16 +869,16 @@ function resultSheet(note, fresh, grand) {
   const btn = (act, text, main, data = '') => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${data}>${text}</button>`;
   const buttons = kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
     : kind === 'daily' ? [ranked() ? btn('shareResult', 'Share result', 1) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
-      : g.beat && !g.revealed ? [btn('shareResult', 'Send your time back', 1), btn('again', `New ${name}`)]
+      : g.beat && !g.revealed ? [btn('shareResult', 'Share result', 1), btn('again', `New ${name}`)]
         : kind === 'tour' ? [btn('again', 'Play a Beginner puzzle', 1), g.lesson === 'tools' ? '' : btn('tour', 'Learn tricks, notes and hints', 0, 'data-k="tools"')]
-        : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed ? '' : btn('shareResult', 'Challenge a friend')];
+        : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed ? '' : btn('shareResult', 'Share result')];
   openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here’s the answer' : kind === 'tour' ? 'You did it!' : 'Solved'}</h2>
     ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${g.mistakes ? upper(plural(g.mistakes, 'mistake')) : 'No mistakes'}, ${g.hints ? plural(g.hints, 'hint') : 'no hints'}.</p>`}
     ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
-    ${ranked() && g.marks ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟨 needed help, 🟥 had a mistake</p>` : ''}
+    ${!g.revealed && g.marks && (ranked() || ['normal', 'custom', 'challenge'].includes(kind)) ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟨 needed help, 🟥 had a mistake</p>` : ''}
     ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
     ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
-    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
+    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${kind === 'tour' && g.lesson !== 'tools' && !g.revealed ? btn('shareFirst', 'Share') : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
   if (kind === 'daily' && !g.revealed && animated()) fx.rain(sheet);
 }
@@ -888,7 +896,7 @@ function openWhy(i) {
   const d = g.values[i], vals = g.values.map((v, k) => (v === +g.solution[k] ? v : 0)), t = topo();
   const scenes = explainWrong(i, d, vals, g.elim.map((m, k) => m & ~bit(+g.solution[k])), t);
   vals[i] = d; lock = 0;
-  hint = { stage: 2, why: i, vals, bad: [i], scenes, at: 0, auto: animated(), title: `Why not ${d}?`, act: 'Clear it', run: () => edit(() => (g.values[i] = 0)) };
+  hint = { stage: 2, why: i, vals, bad: [i], scenes, at: 0, auto: animated(), title: `Why not ${sym(d)}?`, act: 'Clear it', run: () => edit(() => (g.values[i] = 0)) };
   guard(); paint();
 }
 /** Where to look, without saying what for. */
@@ -921,7 +929,7 @@ function openHint() {
       if (g.told?.sig === hint.sig) (g.told.stage === 2 ? showSteps : nameIt)();
     } else {
       const i = g.values.findIndex((v) => !v), d = +g.solution[i];
-      hint = { step: { place: { i, d }, elim: [], cells: [i], digits: [], units: [], text: () => `No named technique helps here. ${cellName(i)} is ${d}.` }, title: 'Just the answer' };
+      hint = { step: { place: { i, d }, elim: [], cells: [i], digits: [], units: [], text: () => `No named technique helps here. ${cellName(i)} is ${sym(d)}.` }, title: 'Just the answer' };
       charge([i]); showSteps();
     }
   }
@@ -972,12 +980,12 @@ function paintHint() {
   const s = hint.step, two = !!hint.scenes;
   const box = $('#hintbox'), last = two && hint.at === hint.scenes.length - 1, focused = box.contains(document.activeElement) ? document.activeElement.dataset.act : null;
   const btn = (act, text, main = true) => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${hint.k ? `data-k="${hint.k}"` : ''}>${text}</button>`;
-  box.innerHTML = `<div class="hint-text">${view === 'watch' ? '' : `<div class="hint-head"><h2>${hint.title}</h2><button class="icon-btn" data-act="hintClose" aria-label="Close">${icon('close')}</button></div>`}<p aria-live="polite">${two ? hint.scenes[hint.at].say : hint.text}</p></div>
+  box.innerHTML = `<div class="hint-text">${view === 'watch' ? '' : `<div class="hint-head"><h2>${hint.title}</h2><button class="icon-btn" data-act="hintClose" aria-label="Close">${icon('close')}</button></div>`}<p aria-live="polite">${words(two ? hint.scenes[hint.at].say : hint.text)}</p></div>
     ${two && hint.scenes.length > 1 ? `<div class="player"><button class="icon-btn" data-act="sceneBack" aria-label="Previous step" ${hint.at ? '' : 'disabled'}>${icon('back')}</button>
       <span class="num">Step ${hint.at + 1} of ${hint.scenes.length}</span>
       ${last ? `<button class="icon-btn" data-act="sceneReplay" aria-label="Play again">${icon('undo')}</button>` : `<button class="icon-btn flip" data-act="sceneNext" aria-label="Next step">${icon('back')}</button>`}</div>` : ''}
     ${s && hint.stage === 0 ? `<div class="duo">${btn('hintName', 'Name it', false)}${btn('hintMore', 'Show me how')}</div>` : s && !two ? btn('hintMore', 'Show me how')
-      : btn(hint.go || 'hintApply', hint.act || (s.place ? `Place the ${s.place.d}` : `Cross ${s.elim.length === 1 ? 'it' : 'them'} off`))}`;
+      : btn(hint.go || 'hintApply', hint.act || (s.place ? `Place the ${sym(s.place.d)}` : `Cross ${s.elim.length === 1 ? 'it' : 'them'} off`))}`;
   if (focused) (box.querySelector(`[data-act="${focused}"]:not(:disabled)`) || box.querySelector('.player button:not(:disabled)'))?.focus({ preventScroll: true });
   if (two) queueScene();
 }
@@ -1011,7 +1019,7 @@ function stopNow(move) {
 const led = () => { const s = view === 'game' && !g.done && stopNow(); return !!s && !s.done && !s.end; };
 /** The number that rules `d` out, looking along each of `only`. */
 const clash = (s, d, but) => { for (const u of s.only) { const { type, cells } = topo().units[u], at = cells.find((i) => i !== but && g.values[i] === d); if (at != null) return { at, type: type === 'col' ? 'column' : type }; } return {}; };
-const taken = (d, { type }) => `There’s already ${d === 8 ? 'an' : 'a'} ${d} in this ${type}.`;
+const taken = (d, { type }) => `There’s already ${an(d)} in this ${type}.`;
 function stopScene(s, lit) {
   if (s.scene) return s.scene(g.values);
   if (!lit) return null;
@@ -1059,7 +1067,7 @@ function openWatch(key) {
   go('watch');
 }
 function viewWatch() {
-  app.innerHTML = `<div class="game" data-pad="row">${backBar(shown(g.watch))}<div class="board-wrap">${boardHTML(g.variant, g.cages)}</div><div class="controls" id="controls"><div class="hintbox" id="hintbox"></div></div></div>`;
+  app.innerHTML = `<div class="game" data-sym="${symbols}" data-pad="row">${backBar(shown(g.watch))}<div class="board-wrap">${boardHTML(g.variant, g.cages)}</div><div class="controls" id="controls"><div class="hintbox" id="hintbox"></div></div></div>`;
   bindBoard();
   $('#sub').textContent = 'A worked example';
   const t = topo(), st = makeState(g.values, t, g.elim), step = stepFor(st, t, TECHNIQUES.find((x) => x.key === g.watch)), drill = !NO_PRACTICE.includes(g.watch);
@@ -1086,7 +1094,7 @@ function backToResult() {
 }
 function viewReplay() {
   const { game, stops } = film, pc = (x) => `${Math.min(100, (x / Math.max(1, game.t)) * 100).toFixed(2)}%`;
-  app.innerHTML = `<div class="game" data-pad="row">${backBar(`${levelById(game.diff).name}${game.variant !== 'classic' ? ` ${variantName(game.variant)}` : ''}`, '<span class="clock num" id="film-clock"></span>')}
+  app.innerHTML = `<div class="game" data-sym="${symbols}" data-pad="row">${backBar(`${levelById(game.diff).name}${game.variant !== 'classic' ? ` ${variantName(game.variant)}` : ''}`, '<span class="clock num" id="film-clock"></span>')}
   <div class="board-wrap">${boardHTML(g.variant, g.cages)}</div>
   <div class="controls" id="controls"><div class="film" id="film"><div class="say" id="film-say" aria-live="polite"></div>
     <div class="track" id="track" role="slider" tabindex="0" aria-label="Point in the game" aria-valuemin="0" aria-valuemax="${game.log.length}"><i class="rail"></i>${stops.map((x) => `<i class="slow" style="left:${pc(x.from)};width:${pc(x.wait)}"></i>`).join('')}<i class="fill"></i><i class="knob"></i></div>
@@ -1123,7 +1131,7 @@ function paintFilm() {
   const [, i, v, src] = game.log[at - 1] || [];
   $('#film-say').innerHTML = stop ? `<p>You were stuck here for ${fmt(stop.wait)}${stop.hinted ? ', then took a hint' : ''}. The move to find: <strong>${inText(stop.step.key)}</strong>.</p><button class="btn small primary" data-act="filmShow">Show me</button>`
     : `<p>${!at ? stops.length ? 'The shaded parts of the bar are where you got stuck.' : 'No long pauses in this one.' : at === n ? `Finished in ${fmt(game.t)}.`
-      : !v ? `Cleared ${cellName(i)}.` : `${v} in ${cellName(i)}${src === 1 ? ', from a hint' : src === 2 ? ', filled in for you' : v !== +game.solution[i] ? ', which was wrong' : ''}.`}</p>${at === n && film.won ? '<button class="btn small primary" data-act="leave">See your result</button>' : ''}`;
+      : !v ? `Cleared ${cellName(i)}.` : `${sym(v)} in ${cellName(i)}${src === 1 ? ', from a hint' : src === 2 ? ', filled in for you' : v !== +game.solution[i] ? ', which was wrong' : ''}.`}</p>${at === n && film.won ? '<button class="btn small primary" data-act="leave">See your result</button>' : ''}`;
   const play = $('#film-play'), again = at === n;
   if (play._s !== `${playing}${again}`) { play._s = `${playing}${again}`; play.innerHTML = icon(playing ? 'pause' : again ? 'undo' : 'play'); play.setAttribute('aria-label', playing ? 'Pause' : again ? 'Play again' : 'Play'); }
   $('#track').setAttribute('aria-valuenow', at); $('#track').setAttribute('aria-valuetext', fmt(g.t));
@@ -1276,8 +1284,23 @@ const puzzleLink = (x, extra = '') => `${baseURL()}#p=${topology(x.variant).cell
 function shareResult() {
   if (g.kind === 'daily') return shareDaily(g.date, g.variant, g.diff);
   const t = Math.floor(g.t), h = g.hints + g.checks;
-  if (g.beat) return share(`${t < g.beat.t ? `I beat your ${fmt(g.beat.t)}. ${fmt(t)}` : t === g.beat.t ? `Dead heat at ${fmt(t)}` : `You win. ${fmt(t)} to your ${fmt(g.beat.t)}`}${h ? `, with ${plural(h, 'hint')}` : ''}.`, baseURL());
-  share(resultText({ title: '9×9 Sudoku', diff: g.diff, variant: g.variant, t, m: g.mistakes, h, marks: g.kind === 'normal' ? g.marks : null, dare: 'Can you beat that?' }, puzzleLink(g, `&c=${Math.max(1, t)}.${h}`)));
+  const mine = { diff: g.diff, variant: g.variant, t, m: g.mistakes, h, marks: g.marks };
+  if (g.beat) return share(resultText({ ...mine, title: t < g.beat.t ? `I beat your ${fmt(g.beat.t)}! 🏆` : t === g.beat.t ? 'Dead heat! 🤝' : `Your ${fmt(g.beat.t)} still wins 👏` }, baseURL()));
+  dare(mine, g);
+}
+/** A result with the puzzle to try, if there's still a copy of it. */
+const dare = (r, puzzle) => share(resultText({ ...r, title: '9×9 Sudoku', dare: puzzle && 'Can you beat that?' }, puzzle ? puzzleLink(puzzle, `&c=${Math.max(1, r.t)}.${r.h}`) : baseURL()));
+/** One of the recent games on the Stats page. */
+function shareRecord(r) {
+  if (r.k && solvedOn(r.k, r.v, r.d)) return shareDaily(r.k, r.v, r.d);
+  const film = replays.find((x) => r.id && x.id === r.id);
+  dare({ diff: r.d, variant: r.v, t: r.t, m: r.m, h: r.h, marks: r.b ? [...r.b].map(Number) : film && marksOf(film) }, film);
+}
+/** How each box went, for games finished before that was kept. */
+function marksOf({ variant, solution, log }) {
+  const { n, box } = topology(variant), marks = new Array(n).fill(0);
+  for (const [, i, v, src] of log) marks[box[i]] |= src === 1 ? 1 : v && v !== +solution[i] ? 2 : 0;
+  return marks;
 }
 /** A friend's puzzle, with their time to beat. The clock waits until you're ready. */
 function challenge(p, beat) {
@@ -1361,6 +1384,8 @@ function settings() {
   const errNote = { off: 'Nothing is flagged. You find out at the end.', rules: 'Flags repeats, and Killer cages that don’t add up.', answers: 'Flags any wrong number as soon as you enter it.' }[S.errors];
   const top = sheet.scrollTop, keep = sheet.dataset.kind === 'settings' && sheetOpen();
   openSheet(sheetHead('Settings') + `
+  <h3>Play with</h3>${pick('symbols', 'Fill the grid with', [['numbers', 'Numbers'], ['letters', 'Letters'], ['emoji', 'Emoji']], S.symbols === 'numbers' ? '' : `${S.symbols === 'letters' ? 'A to I.' : ''} Killer stays in numbers, because its cages add up.`)}
+  ${S.symbols === 'emoji' ? pick('pack', 'Which emoji', [['animals', 'Animals'], ['food', 'Food'], ['silly', 'Silly']], PACKS[S.pack].join(' ')) : ''}
   <h3>Mistakes</h3>${pick('errors', 'Show errors', [['off', 'Off'], ['rules', 'Repeats'], ['answers', 'Any wrong']], errNote)}
   ${S.errors === 'answers' ? pick('limit', 'Mistake limit', [[0, 'None'], [3, '3'], [5, '5']]) : ''}
   <h3>Notes</h3>${sw('possDefault', 'Start with possibles on', 'You can switch them on or off in any game.')}${pick('possAll', 'Possibles show in', [[false, 'Selected cell'], [true, 'Every cell']])}${sw('tidy', 'Tidy notes as I go', 'Placing a number clears it from notes nearby.')}${sw('autoFinish', 'Offer to finish easy endings')}
@@ -1451,7 +1476,7 @@ const actions = {
   clearNotes: () => { closeSheet(); edit(() => { g.notes.fill(0); g.elim.fill(0); }); saveGame(); paint(); },
   clearColours: () => { closeSheet(); edit(() => g.colors.fill(0)); saveGame(); paint(); },
   sharePuzzle: () => { closeSheet(); share('Try this sudoku.', puzzleLink(g)); },
-  shareResult,
+  shareResult, shareRecord: (d) => shareRecord(records[d.n]), shareFirst: () => share(`I just solved my first sudoku! 🎉\n${baseURL()}`),
   askRestart: () => confirmSheet('Start again?', 'Everything you’ve filled in will go, and the timer resets.', 'Start again', restart),
   doRestart: () => { closeSheet(); restart(); },
   askReveal: () => confirmSheet('Show the answer?', 'This ends the game, and it won’t count in your stats.', 'Show it', () => { g.revealed = true; g.values = [...g.solution].map(Number); paused = false; win(); }),
@@ -1513,6 +1538,7 @@ document.addEventListener('keydown', (e) => {
   if (/^[1-9]$/.test(k)) return pressKey(+k);
   if (k === 'backspace' || k === 'delete' || k === '0') { e.preventDefault(); return erase(); }
   if (view !== 'game' || hint) return;
+  if (symbols === 'letters' && view === 'game' && /^[a-i]$/.test(k)) return pressKey(k.charCodeAt(0) - 96);
   const act = { n: 'notes', p: 'poss', c: 'colour', h: 'hint', z: 'undo', y: 'redo' }[k];
   if (act) actions[act]();
 });

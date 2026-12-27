@@ -2,6 +2,8 @@
 // app.js only calls it when animations are switched on. Dailies get the big
 // ones (`grand`). Other games stay quiet, so the daily feels like an occasion.
 
+import { sym, symbols } from './symbols.js';
+
 /** Nine colours round the wheel, one for each digit. */
 const shade = (k) => `oklch(70% .19 ${(k * 40 + 258) % 360})`;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -190,11 +192,12 @@ function stage(width, height) {
   el.setAttribute('aria-hidden', 'true');
   // Drawing each number once and copying it is far quicker than drawing text.
   const stamp = (d) => {
-    if (stamps[d]) return stamps[d];
+    const k = sym(d);
+    if (stamps[k]) return stamps[k];
     const c = document.createElement('canvas'), s = (c.width = c.height = 96), y = c.getContext('2d');
-    y.font = `750 ${s * 0.86}px 'Atkinson Next', system-ui, sans-serif`; y.textAlign = 'center'; y.textBaseline = 'middle'; y.fillStyle = shade(d);
-    y.fillText(d, s / 2, s * 0.54);
-    return (stamps[d] = c);
+    y.font = `750 ${s * (symbols === 'emoji' ? 0.72 : 0.86)}px 'Atkinson Next', system-ui, sans-serif`; y.textAlign = 'center'; y.textBaseline = 'middle'; y.fillStyle = shade(d);
+    y.fillText(k, s / 2, s * 0.54);
+    return (stamps[k] = c);
   };
   let last = 0, frame = 0, over = false;
   const s = {

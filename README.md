@@ -6,6 +6,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 
 - Classic, Diagonal, Hyper, Killer and 6×6, with a daily puzzle at every difficulty of each.
 - Hints that start with a free nudge and end with the move played out on the board. "Why?" does the same for a wrong number.
+- Play with numbers, the letters A to I, or emoji. Killer always uses numbers, because its cages add up.
 - Possibles for the selected cell or the whole board, notes, colours, and a choice of when mistakes show.
 - A replay of each finished game that stops where you got stuck.
 - A worked example of all 31 techniques, practice for most of them, and suggestions based on the hints you've needed.
@@ -27,6 +28,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/engine.js` | Solver, generator, technique-based grading and hints |
 | `js/cages.js` | Killer cages: making them, their totals, their techniques |
 | `js/bits.js` | Small helpers the engine files share |
+| `js/symbols.js` | Letters and emoji: how 1 to 9 look, and what hints call them |
 | `js/explain.js` | Breaks a hint, or a wrong number, into animated steps |
 | `js/examples.js` | A position for each technique. Made by `scripts/examples.mjs`, not by hand |
 | `js/coach.js` | What to practise, and where a finished game got stuck |
