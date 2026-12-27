@@ -2,22 +2,9 @@
 // grades puzzles and powers hints. No DOM access, so it runs in the page, in a
 // worker, and under Node for tests.
 
-export const ALL = 0x1ff;
-export const bit = (d) => 1 << (d - 1);
-const POP = new Uint8Array(512);
-for (let i = 1; i < 512; i++) POP[i] = POP[i >> 1] + (i & 1);
-export const popcount = (m) => POP[m];
-export const digitsOf = (m) => {
-  const out = [];
-  for (let d = 1; d <= 9; d++) if (m & bit(d)) out.push(d);
-  return out;
-};
-const lowDigit = (m) => 32 - Math.clz32(m & -m);
-
-export const rowOf = (i) => (i / 9) | 0;
-export const colOf = (i) => i % 9;
-export const boxOf = (i) => ((i / 27) | 0) * 3 + (((i % 9) / 3) | 0);
-export const cellName = (i) => `R${rowOf(i) + 1}C${colOf(i) + 1}`;
+import { ALL, POP, bit, popcount, digitsOf, lowDigit, rowOf, colOf, cellName, list } from './bits.js';
+import { CAGE_TECHNIQUES, makeCages, pruneCage } from './cages.js';
+export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName };
 
 export const LEVELS = [
   { id: 'beginner', name: 'Beginner', level: 1, clues: 45, blurb: 'Lots filled in. A gentle warm-up.' },
@@ -30,33 +17,45 @@ export const LEVELS = [
 ];
 export const levelById = (id) => LEVELS.find((l) => l.id === id);
 
+/** Which difficulties a type of sudoku comes in. */
+export const levelsFor = (variant) => LEVELS.filter((l) => VARIANTS.find((v) => v.id === variant)?.levels?.includes(l.id) ?? true);
+
 export const VARIANTS = [
   { id: 'classic', name: 'Classic', blurb: 'Rows, columns and boxes.' },
   { id: 'diagonal', name: 'Diagonal', blurb: 'Both long diagonals hold 1 to 9 too.' },
   { id: 'hyper', name: 'Hyper', blurb: 'Four extra shaded boxes hold 1 to 9 too.' },
+  { id: 'killer', name: 'Killer', levels: ['beginner', 'easy', 'medium', 'hard', 'expert', 'nightmare'], blurb: 'Dotted cages add up to their total, with no repeats inside.',
+    blurbs: ['Plenty of numbers to start you off.', 'Small cages and a few numbers.', 'Needs cage totals and the rule of 45.', 'Wider sums, pairs and triples.', 'Innies, outies and big cages.', '', 'Beyond every named trick.'] },
+  { id: 'six', name: '6×6', blurb: '1 to 6 in boxes of six. Good for a spare minute.', levels: ['beginner', 'easy', 'medium'],
+    clues: { beginner: 20, easy: 15, medium: 8 } },
 ];
 
 // ---------------------------------------------------------------- topology
 
+// A 6×6 sits in the top left of a 9×9 grid. The spare cells hold a 9 as if it
+// were given and belong to no row, column or box, so the rest of the engine can
+// treat every type of puzzle alike.
 const topoCache = {};
-export function topology(variant = 'classic') {
+export function topology(variant = 'classic', cages = null) {
+  if (cages) return cageTopology(cages);
   if (topoCache[variant]) return topoCache[variant];
+  const n = variant === 'six' ? 6 : 9, bw = 3, bh = n / 3, seq = (f) => Array.from({ length: n }, (_, k) => f(k));
   const units = [];
   const add = (type, name, cells) => units.push({ type, name, cells });
-  for (let r = 0; r < 9; r++) add('row', `row ${r + 1}`, Array.from({ length: 9 }, (_, c) => r * 9 + c));
-  for (let c = 0; c < 9; c++) add('col', `column ${c + 1}`, Array.from({ length: 9 }, (_, r) => r * 9 + c));
-  for (let b = 0; b < 9; b++) {
-    const r0 = ((b / 3) | 0) * 3, c0 = (b % 3) * 3;
-    add('box', `box ${b + 1}`, Array.from({ length: 9 }, (_, k) => (r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3)));
+  for (let r = 0; r < n; r++) add('row', `row ${r + 1}`, seq((c) => r * 9 + c));
+  for (let c = 0; c < n; c++) add('col', `column ${c + 1}`, seq((r) => r * 9 + c));
+  for (let b = 0; b < n; b++) {
+    const across = n / bw, r0 = ((b / across) | 0) * bh, c0 = (b % across) * bw;
+    add('box', `box ${b + 1}`, seq((k) => (r0 + ((k / bw) | 0)) * 9 + c0 + (k % bw)));
   }
   if (variant === 'diagonal') {
     add('diag', 'the falling diagonal', Array.from({ length: 9 }, (_, k) => k * 10));
     add('diag', 'the rising diagonal', Array.from({ length: 9 }, (_, k) => (8 - k) * 9 + k));
   }
   if (variant === 'hyper') {
-    let n = 0;
+    let w = 0;
     for (const r0 of [1, 5]) for (const c0 of [1, 5]) {
-      add('window', `shaded box ${++n}`, Array.from({ length: 9 }, (_, k) => (r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3)));
+      add('window', `shaded box ${++w}`, Array.from({ length: 9 }, (_, k) => (r0 + ((k / 3) | 0)) * 9 + c0 + (k % 3)));
     }
   }
   const unitsOf = Array.from({ length: 81 }, () => []);
@@ -68,7 +67,24 @@ export function topology(variant = 'classic') {
     s.forEach((c) => (sees[i * 81 + c] = 1));
     return [...s];
   });
-  return (topoCache[variant] = { variant, units, unitsOf, peers, sees });
+  const cells = units.slice(0, n).flatMap((u) => u.cells), box = new Int8Array(81).fill(-1);
+  for (let b = 0; b < n; b++) for (const c of units[2 * n + b].cells) box[c] = b;
+  const blank = new Array(81).fill(9);
+  cells.forEach((c) => (blank[c] = 0));
+  return (topoCache[variant] = { variant, n, all: (1 << n) - 1, cells, box, across: n / bw, blank, units, unitsOf, peers, sees });
+}
+const cageCache = new WeakMap();
+function cageTopology(cages) {
+  if (cageCache.has(cages)) return cageCache.get(cages);
+  const base = topology('classic'), sees = base.sees.slice(), cageOf = new Array(81);
+  const peers = base.peers.map((p) => new Set(p));
+  for (const cage of cages) for (const a of cage.cells) {
+    cageOf[a] = cage;
+    for (const b of cage.cells) if (a !== b) { peers[a].add(b); sees[a * 81 + b] = 1; }
+  }
+  const topo = { ...base, variant: 'killer', cages, cageOf, sees, peers: peers.map((p) => [...p]) };
+  cageCache.set(cages, topo);
+  return topo;
 }
 
 // ------------------------------------------------------------------ random
@@ -114,7 +130,7 @@ export function solve(grid, topo, limit = 2, rng = null) {
   const candOf = (i) => {
     let m = 0;
     for (const u of unitsOf[i]) m |= used[u];
-    return ALL & ~m;
+    return topo.all & ~m;
   };
   const rec = () => {
     let best = -1, bestMask = 0, bestN = 10;
@@ -138,7 +154,7 @@ export function solve(grid, topo, limit = 2, rng = null) {
           twice |= once & m;
           once |= m;
         }
-        if ((once | used[u]) !== ALL) return;
+        if ((once | used[u]) !== topo.all) return;
         const single = once & ~twice;
         if (single) {
           const b = single & -single;
@@ -170,10 +186,11 @@ export function candidates(vals, topo) {
   const cand = new Uint16Array(81);
   for (let i = 0; i < 81; i++) {
     if (vals[i]) continue;
-    let m = ALL;
+    let m = topo.all;
     for (const p of topo.peers[i]) if (vals[p]) m &= ~bit(vals[p]);
     cand[i] = m;
   }
+  if (topo.cages) for (const c of topo.cages) pruneCage(c, vals, cand);
   return cand;
 }
 
@@ -188,6 +205,7 @@ function place(st, topo, i, d) {
   st.cand[i] = 0;
   const nb = ~bit(d);
   for (const p of topo.peers[i]) st.cand[p] &= nb;
+  if (topo.cages) pruneCage(topo.cageOf[i], st.vals, st.cand);
 }
 
 export function applyStep(st, topo, step) {
@@ -204,7 +222,6 @@ function* combos(arr, n, start = 0, acc = []) {
   }
 }
 
-const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const names = (cells) => list(cells.map(cellName));
 
 /** Every cell holding candidate d that sees all of `cells` (and isn't in `skip`). */
@@ -309,7 +326,7 @@ const hiddenSubset = (n) => (st, topo) => {
     const cells = topo.units[ui].cells, where = [], pool = [];
     for (let d = 1; d <= 9; d++) {
       let m = 0;
-      for (let k = 0; k < 9; k++) if (st.cand[cells[k]] & bit(d)) m |= 1 << k;
+      for (let k = 0; k < cells.length; k++) if (st.cand[cells[k]] & bit(d)) m |= 1 << k;
       where[d] = m;
       if (m && POP[m] <= n) pool.push(d);
     }
@@ -327,7 +344,7 @@ const hiddenSubset = (n) => (st, topo) => {
   }
 };
 
-const fish = (n) => (st) => {
+const fish = (n) => (st, topo) => {
   for (let d = 1; d <= 9; d++) for (const byRow of [true, false]) {
     const at = (line, k) => (byRow ? line * 9 + k : k * 9 + line);
     const lines = [], masks = [];
@@ -350,7 +367,7 @@ const fish = (n) => (st) => {
       if (!elim.length) continue;
       const cross = digitsOf(m), A = byRow ? 'rows' : 'columns', B = byRow ? 'columns' : 'rows';
       return { elim, cells, digits: [d],
-        units: [...ls.map((l) => (byRow ? l : 9 + l)), ...cross.map((k) => (byRow ? 9 + k - 1 : k - 1))],
+        units: [...ls.map((l) => (byRow ? l : topo.n + l)), ...cross.map((k) => (byRow ? topo.n + k - 1 : k - 1))],
         text: () => `In ${A} ${list(ls.map((l) => l + 1))}, ${d} only fits in ${B} ${list(cross)}. Those ${A} use up the ${d} in each of those ${B}, so ${d} can go from the rest of them.` };
     }
   }
@@ -434,11 +451,11 @@ function wWing(st, topo) {
 }
 
 function uniqueRectangle(st, topo) {
-  if (topo.variant !== 'classic') return;
-  for (let r1 = 0; r1 < 8; r1++) for (let r2 = r1 + 1; r2 < 9; r2++) for (let c1 = 0; c1 < 8; c1++) for (let c2 = c1 + 1; c2 < 9; c2++) {
-    const sameBand = ((r1 / 3) | 0) === ((r2 / 3) | 0), sameStack = ((c1 / 3) | 0) === ((c2 / 3) | 0);
-    if (sameBand === sameStack) continue;
+  if (topo.variant !== 'classic' && topo.variant !== 'six') return;
+  const n = topo.n;
+  for (let r1 = 0; r1 < n - 1; r1++) for (let r2 = r1 + 1; r2 < n; r2++) for (let c1 = 0; c1 < n - 1; c1++) for (let c2 = c1 + 1; c2 < n; c2++) {
     const cs = [r1 * 9 + c1, r1 * 9 + c2, r2 * 9 + c1, r2 * 9 + c2];
+    if (new Set(cs.map((c) => topo.box[c])).size !== 2) continue;
     const two = cs.filter((c) => POP[st.cand[c]] === 2);
     if (two.length !== 3) continue;
     const m = st.cand[two[0]];
@@ -452,7 +469,7 @@ function uniqueRectangle(st, topo) {
 }
 
 function bugPlusOne(st, topo) {
-  if (topo.variant !== 'classic') return;
+  if (topo.variant !== 'classic' && topo.variant !== 'six') return;
   let odd = -1;
   for (let i = 0; i < 81; i++) {
     const n = POP[st.cand[i]];
@@ -581,40 +598,56 @@ function chain(st, topo) {
   };
 }
 
+/** The first cell or unit that can no longer be filled, and any forced move. */
+function pulse(t, topo) {
+  let move = null;
+  for (let c = 0; c < 81; c++) {
+    if (t.vals[c]) continue;
+    if (!t.cand[c]) return { bad: `${cellName(c)} has nothing left that fits`, badCells: [c] };
+    if (!move && POP[t.cand[c]] === 1) move = [c, lowDigit(t.cand[c])];
+  }
+  for (const u of topo.units) {
+    let once = 0, twice = 0, placed = 0;
+    for (const c of u.cells) {
+      if (t.vals[c]) placed |= bit(t.vals[c]);
+      twice |= once & t.cand[c];
+      once |= t.cand[c];
+    }
+    const missing = topo.all & ~(once | placed);
+    if (missing) return { bad: `${u.name} has nowhere for ${lowDigit(missing)}`, badCells: u.cells };
+    if (!move && once & ~twice) {
+      const hd = lowDigit(once & ~twice);
+      move = [u.cells.find((c) => t.cand[c] & bit(hd)), hd];
+    }
+  }
+  return { move };
+}
+
+/**
+ * Puts d in cell i and follows what it forces until something breaks. With a
+ * `help` level it also uses logic up to that level when forced moves run out.
+ */
+export function follow(st, topo, i, d, max = 60, help = 0) {
+  const t = { vals: st.vals.slice(), cand: st.cand.slice() }, moves = [];
+  let helped = false;
+  place(t, topo, i, d);
+  for (let n = 1; n < max;) {
+    const { bad, badCells, move } = pulse(t, topo);
+    if (bad) return { i, d, n, bad, badCells, moves, helped };
+    if (move) { place(t, topo, ...move); moves.push(move); n++; continue; }
+    const s = help && nextStep(t, topo, help);
+    if (!s) return null;
+    helped = true;
+    applyStep(t, topo, s);
+    if (s.place) { moves.push([s.place.i, s.place.d]); n++; }
+  }
+  return null;
+}
+
 /** Assume a candidate, follow forced singles, and look for a contradiction. */
 function contradiction(st, topo) {
   let best = null;
-  for (let i = 0; i < 81; i++) for (const d of digitsOf(st.cand[i])) {
-    const t = { vals: st.vals.slice(), cand: st.cand.slice() };
-    place(t, topo, i, d);
-    const moves = [];
-    for (let n = 1; n < (best ? best.n : 60); n++) {
-      let bad = null, badCells = null, move = null;
-      for (let c = 0; c < 81 && !bad; c++) {
-        if (t.vals[c]) continue;
-        if (!t.cand[c]) { bad = `${cellName(c)} has nothing left that fits`; badCells = [c]; }
-        else if (!move && POP[t.cand[c]] === 1) move = [c, lowDigit(t.cand[c])];
-      }
-      for (let ui = 0; ui < topo.units.length && !bad; ui++) {
-        let once = 0, twice = 0, placed = 0;
-        for (const c of topo.units[ui].cells) {
-          if (t.vals[c]) placed |= bit(t.vals[c]);
-          twice |= once & t.cand[c];
-          once |= t.cand[c];
-        }
-        const missing = ALL & ~(once | placed);
-        if (missing) { bad = `${topo.units[ui].name} has nowhere for ${lowDigit(missing)}`; badCells = topo.units[ui].cells; }
-        else if (!move && once & ~twice) {
-          const hd = lowDigit(once & ~twice);
-          move = [topo.units[ui].cells.find((c) => t.cand[c] & bit(hd)), hd];
-        }
-      }
-      if (bad) { best = { i, d, n, bad, badCells, moves }; break; }
-      if (!move) break;
-      place(t, topo, ...move);
-      moves.push(move);
-    }
-  }
+  for (let i = 0; i < 81; i++) for (const d of digitsOf(st.cand[i])) best = follow(st, topo, i, d, best ? best.n : 60) || best;
   if (!best) return;
   const { i, d, n, bad, badCells, moves } = best;
   return { elim: [{ i, d }], cells: [i], digits: [d], units: [], trail: { moves, bad, badCells },
@@ -626,15 +659,19 @@ export const TECHNIQUES = [
   { key: 'fullHouse', name: 'Last gap', level: 1, find: fullHouse },
   { key: 'hiddenSingleBox', name: 'Hidden single', level: 1, find: hiddenSingle('box') },
   { key: 'hiddenSingle', name: 'Hidden single', level: 1, find: hiddenSingle('line') },
+  CAGE_TECHNIQUES.last,
   { key: 'nakedSingle', name: 'Naked single', level: 1, find: nakedSingle },
+  ...CAGE_TECHNIQUES.pairs,
   { key: 'pointing', name: 'Pointing', level: 2, find: locked(true) },
   { key: 'claiming', name: 'Claiming', level: 2, find: locked(false) },
   { key: 'nakedPair', name: 'Naked pair', level: 2, find: nakedSubset(2) },
+  ...CAGE_TECHNIQUES.wide,
   { key: 'hiddenPair', name: 'Hidden pair', level: 3, find: hiddenSubset(2) },
   { key: 'nakedTriple', name: 'Naked triple', level: 3, find: nakedSubset(3) },
   { key: 'hiddenTriple', name: 'Hidden triple', level: 3, find: hiddenSubset(3) },
   { key: 'nakedQuad', name: 'Naked quad', level: 3, find: nakedSubset(4) },
   { key: 'hiddenQuad', name: 'Hidden quad', level: 3, find: hiddenSubset(4) },
+  CAGE_TECHNIQUES.far,
   { key: 'xWing', name: 'X-wing', level: 4, find: fish(2) },
   { key: 'turbot', name: 'Skyscraper and kite', level: 4, find: turbot },
   { key: 'xyWing', name: 'XY-wing', level: 4, find: xyWing },
@@ -649,12 +686,18 @@ export const TECHNIQUES = [
   { key: 'contradiction', name: 'Contradiction', level: 6, find: contradiction },
 ];
 
+/** Tries one technique. */
+export function stepFor(st, topo, t) {
+  const s = t.find(st, topo);
+  return s ? { place: null, digits: [], text: s.say && (() => s.say.join(' ')), ...s, key: t.key, name: s.name || t.name, level: t.level } : null;
+}
+
 /** The easiest logical move available, or null if none of the techniques bite. */
 export function nextStep(st, topo, maxLevel = 6) {
   for (const t of TECHNIQUES) {
     if (t.level > maxLevel) break;
-    const s = t.find(st, topo);
-    if (s) return { place: null, digits: [], ...s, key: t.key, name: s.name || t.name, level: t.level };
+    const s = stepFor(st, topo, t);
+    if (s) return s;
   }
   return null;
 }
@@ -663,6 +706,8 @@ export function nextStep(st, topo, maxLevel = 6) {
 export function grade(grid, topo, maxLevel = 6) {
   const st = makeState(grid, topo), techs = {};
   let left = 0, level = 1;
+  // The solution comes along too: logic that finishes proves it's the only one.
+
   for (let i = 0; i < 81; i++) if (!st.vals[i]) left++;
   while (left) {
     const s = nextStep(st, topo, maxLevel);
@@ -672,33 +717,34 @@ export function grade(grid, topo, maxLevel = 6) {
     techs[s.key] = (techs[s.key] || 0) + 1;
     level = Math.max(level, s.level);
   }
-  return { level, techs };
+  return { level, techs, solution: Array.from(st.vals) };
 }
 
 // --------------------------------------------------------------- generator
 
 function dig(solution, topo, minClues, rng) {
-  const g = solution.slice();
-  let clues = 81;
+  const g = solution.slice(), size = topo.cells.length, half = size >> 1;
+  let clues = size;
   // Rotationally symmetric, like printed puzzles.
-  for (const i of shuffle(Array.from({ length: 41 }, (_, k) => k), rng)) {
-    const pair = i === 40 ? [40] : [i, 80 - i];
+  for (const k of shuffle(Array.from({ length: half + (size & 1) }, (_, x) => x), rng)) {
+    const pair = [...new Set([topo.cells[k], topo.cells[size - 1 - k]])];
     if (clues - pair.length < minClues) continue;
     const keep = pair.map((c) => g[c]);
     pair.forEach((c) => (g[c] = 0));
     if (solve(g, topo, 2).count === 1) clues -= pair.length;
-    else pair.forEach((c, k) => (g[c] = keep[k]));
+    else pair.forEach((c, x) => (g[c] = keep[x]));
   }
   return g;
 }
 
 /** Deterministic for a given seed, so a daily puzzle is the same everywhere. */
 export function generate({ variant = 'classic', diff = 'easy', seed = `${Date.now()}${Math.random()}`, attempts = 3000 }) {
-  const topo = topology(variant), rng = makeRng(seed), want = levelById(diff);
+  if (variant === 'killer') return generateKiller({ diff, seed });
+  const topo = topology(variant), rng = makeRng(seed), want = levelById(diff), clues = VARIANTS.find((v) => v.id === variant).clues?.[diff] ?? want.clues;
   let fallback = null;
   for (let n = 1; n <= attempts; n++) {
-    const { solution } = solve(new Array(81).fill(0), topo, 1, rng);
-    const given = dig(solution, topo, want.clues, rng);
+    const { solution } = solve(topo.blank, topo, 1, rng);
+    const given = dig(solution, topo, clues, rng);
     const g = grade(given, topo, want.level);
     if (!g) continue;
     const out = { variant, diff, given: given.join(''), solution: solution.join(''), techs: g.techs, level: g.level, attempts: n };
@@ -708,20 +754,59 @@ export function generate({ variant = 'classic', diff = 'easy', seed = `${Date.no
   return fallback;
 }
 
+// Cage sizes to draw from, numbers shown at the start, and spares for when the
+// logic runs dry. No uniqueness search is needed, because grading proves it.
+const KILLER = {
+  beginner: { sizes: [2, 2, 3], show: 26, spare: 10 }, easy: { sizes: [2, 2, 3, 3], show: 14, spare: 12 },
+  medium: { sizes: [2, 2, 3, 3], show: 0, spare: 8 }, hard: { sizes: [2, 3, 3, 4], show: 0, spare: 4 },
+  expert: { sizes: [2, 3, 3, 4], show: 0, spare: 3 }, nightmare: { sizes: [3, 3, 4, 4], show: 0, spare: 2 },
+};
+export function generateKiller({ diff = 'easy', seed = `${Date.now()}${Math.random()}`, attempts = 600 }) {
+  const plain = topology('classic'), rng = makeRng(seed), want = levelById(diff), cfg = KILLER[diff];
+  let fallback = null;
+  for (let n = 1; n <= attempts; n++) {
+    const { solution } = solve(plain.blank, plain, 1, rng), cages = makeCages(solution, rng, cfg.sizes), topo = topology('killer', cages);
+    const given = new Array(81).fill(0), hidden = shuffle([...plain.cells], rng);
+    for (let k = 0; k < cfg.show; k++) { const i = hidden.pop(); given[i] = solution[i]; }
+    const st = makeState(given, topo);
+    let spare = cfg.spare, ok = true;
+    while (st.vals.includes(0)) {
+      const s = nextStep(st, topo, want.level);
+      if (s) { applyStep(st, topo, s); continue; }
+      const i = spare-- > 0 ? hidden.find((c) => !st.vals[c]) : null;
+      if (i == null) { ok = false; break; }
+      given[i] = solution[i];
+      place(st, topo, i, solution[i]);
+    }
+    const g = ok && grade(given, topo, want.level);
+    if (!g) continue;
+    const out = { variant: 'killer', diff, given: given.join(''), solution: solution.join(''), cages, techs: g.techs, level: g.level, attempts: n };
+    if (g.level === want.level) return out;
+    if (!fallback || g.level > fallback.level) fallback = out;
+  }
+  return fallback;
+}
+
 /** Finds a puzzle that needs one technique and winds it forward to that moment. */
 export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, attempts = 1500 }) {
-  const topo = topology('classic'), rng = makeRng(seed);
-  const want = TECHNIQUES.find((t) => t.key === key);
+  const rng = makeRng(seed), want = TECHNIQUES.find((t) => t.key === key), diff = LEVELS.find((l) => l.level === want.level).id;
   for (let n = 1; n <= attempts; n++) {
-    const { solution } = solve(new Array(81).fill(0), topo, 1, rng);
-    const given = dig(solution, topo, want.level === 1 ? 34 : 22, rng);
+    let topo = topology('classic'), given, solution, cages;
+    if (want.killer) {
+      const p = generateKiller({ diff, seed: rng() });
+      cages = p.cages; topo = topology('killer', cages);
+      given = [...p.given].map(Number); solution = [...p.solution].map(Number);
+    } else {
+      ({ solution } = solve(topo.blank, topo, 1, rng));
+      given = dig(solution, topo, want.level === 1 ? 34 : 22, rng);
+    }
     const st = makeState(given, topo), removed = new Uint16Array(81);
     for (;;) {
       const s = nextStep(st, topo, want.level);
       if (!s) break;
       if (s.key === key) {
-        return { variant: 'classic', diff: LEVELS.find((l) => l.level === want.level).id, given: given.join(''),
-          solution: solution.join(''), values: Array.from(st.vals), removed: Array.from(removed), practice: key };
+        return { variant: topo.variant, diff, given: given.join(''), solution: solution.join(''), cages,
+          values: Array.from(st.vals), removed: Array.from(removed), practice: key };
       }
       applyStep(st, topo, s);
       for (const e of s.elim) removed[e.i] |= bit(e.d);
@@ -731,13 +816,17 @@ export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, 
 }
 
 /** Checks a puzzle someone typed in or was sent. */
-export function inspect(grid, variant = 'classic') {
-  const topo = topology(variant), clues = grid.filter(Boolean).length;
-  if (clues < 12) return { ok: false, why: 'few' };
+export function inspect(grid, variant = 'classic', cages = null) {
+  const topo = topology(variant, cages);
+  const name = (level, clues) => (level === 1 ? (clues >= 42 ? 'beginner' : 'easy') : LEVELS.find((l) => l.level === level).id);
+  if (cages) {
+    const g = grade(grid, topo);
+    return g ? { ok: true, solution: g.solution, diff: name(g.level, 0), level: g.level } : { ok: false, why: 'none' };
+  }
+  const clues = topo.cells.filter((c) => grid[c]).length;
+  if (clues < (topo.n === 6 ? 6 : 12)) return { ok: false, why: 'few' };
   const { count, solution } = solve(grid, topo, 2);
   if (count !== 1) return { ok: false, why: count ? 'many' : 'none' };
-  const g = grade(grid, topo);
-  const level = g ? g.level : 6;
-  const diff = level === 1 ? (clues >= 42 ? 'beginner' : 'easy') : LEVELS.find((l) => l.level === level).id;
-  return { ok: true, solution, diff, level };
+  const g = grade(grid, topo), level = g ? g.level : 6;
+  return { ok: true, solution, diff: name(level, topo.n === 6 && clues >= 19 ? 42 : clues), level };
 }

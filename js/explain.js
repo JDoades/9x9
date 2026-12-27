@@ -1,6 +1,7 @@
 // Turns a logical step into scenes that show, one idea at a time, how it works.
 // Pure data: app.js draws the scenes, and tests can check them without a page.
-import { ALL, bit, digitsOf } from './engine.js';
+import { bit, digitsOf, follow, makeState } from './engine.js';
+import { cageState, fits } from './cages.js';
 
 const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 const upper = (s) => s[0].toUpperCase() + s.slice(1);
@@ -13,6 +14,7 @@ const sentences = (s) => s.match(/[^.]+\./g).map((x) => upper(x.trim()));
  *   beams    [{ unit, at } | { from, to }]      fresh          how many beams are new
  *   notes    { cell: mask } to show             key, struck    { cell: mask } within them
  *   links    how many chain nodes to draw       now            cell being talked about
+ *   cages    [cage] to outline and shade
  *   ghosts   [[cell, digit]]                    bad            cells that break
  */
 export function explain(step, vals, cand, topo) {
@@ -27,6 +29,7 @@ export function explain(step, vals, cand, topo) {
   };
   const masks = (cells, f) => Object.fromEntries(cells.map((c) => [c, f(c)]));
   const { key, place } = step;
+  const cageRoom = (c) => { const { sum, used, open } = cageState(topo.cageOf[c], vals); return fits(open.length, sum, used); };
 
   if (key === 'fullHouse') {
     const u = units[step.units[0]];
@@ -54,15 +57,20 @@ export function explain(step, vals, cand, topo) {
       left = left.filter((c) => !hit.includes(c));
       scene(`${beams.length > 1 ? lead : d === 8 ? 'There’s already an' : lead} ${d} in ${units[ui].name}. That rules out ${hit.length === 1 ? 'one cell' : `${hit.length} cells`}.`, { beams, src, blocked });
     }
+    const caged = left.filter((c) => topo.cages && !(cageRoom(c) & bit(d)));
+    if (caged.length) {
+      blocked = [...blocked, ...caged]; left = left.filter((c) => !caged.includes(c));
+      scene(`${d} doesn’t fit in ${caged.length === 1 ? 'this cage' : 'these cages'}, going by ${caged.length === 1 ? 'its total' : 'their totals'} and what’s inside.`, { blocked, cages: [...new Set(caged.map((c) => topo.cageOf[c]))] });
+    }
     if (left.length) scene(`${d} was crossed off ${left.length === 1 ? 'this cell' : 'these cells'} earlier.`, { blocked: [...blocked, ...left] });
-    scene(`One cell is left, so that’s where the ${d} goes.`, { focus: [target], ghosts: [[target, d]] });
+    scene(`One cell is left, so that’s where the ${d} goes.`, { cages: [], focus: [target], ghosts: [[target, d]] });
     return scenes;
   }
 
   if (key === 'nakedSingle') {
     const { i, d } = place;
     let gone = 0;
-    scene('What can go in this cell? Start with all nine.', { focus: [i], notes: { [i]: ALL } });
+    scene(`What can go in this cell? Start with all ${topo.n === 6 ? 'six' : 'nine'}.`, { focus: [i], notes: { [i]: topo.all } });
     const pool = [...unitsOf[i]];
     while (pool.length) {
       const fresh = (ui) => units[ui].cells.filter((c) => vals[c] && !(gone & bit(vals[c])));
@@ -72,9 +80,31 @@ export function explain(step, vals, cand, topo) {
       src.forEach((c) => (gone |= bit(vals[c])));
       scene(`${upper(units[ui].name)} already has ${list(src.map((c) => vals[c]).sort())}.`, { beams: [{ unit: ui, at: i }], src, struck: { [i]: gone } });
     }
-    const rest = ALL & ~gone & ~bit(d);
+    const tight = topo.cages ? topo.all & ~gone & ~cageRoom(i) : 0;
+    if (tight) {
+      const { sum, used, open } = cageState(topo.cageOf[i], vals);
+      gone |= tight;
+      scene(`${used ? 'The rest of this cage' : 'This cage'} has to make ${sum} from ${open.length} cells, so ${list(digitsOf(tight))} can’t fit.`, { beams: [], src: [], cages: [topo.cageOf[i]], struck: { [i]: gone } });
+    }
+    const rest = topo.all & ~gone & ~bit(d);
     if (rest) scene(`${list(digitsOf(rest))} ${digitsOf(rest).length === 1 ? 'was' : 'were'} crossed off earlier.`, { beams: [], src: [], struck: { [i]: gone | rest } });
-    scene(`Only ${d} is left.`, { beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
+    scene(`Only ${d} is left.`, { cages: [], beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
+    return scenes;
+  }
+
+  if (step.say) { // Killer rules bring their own words
+    const [first, ...more] = step.say, cut = {}, notes = {};
+    for (const e of step.elim) cut[e.i] = (cut[e.i] || 0) | bit(e.d);
+    for (const c of [...step.cells, ...Object.keys(cut).map(Number)]) notes[c] = cand[c];
+    const finish = place ? { ghosts: [[place.i, place.d]], focus: [place.i], src: [] } : { notes, struck: cut, focus: step.cells };
+    if (step.cage) {
+      if (!more.length) scene('Look at this cage.', { cages: [step.cage] });
+      scene(first, { cages: [step.cage], ...(place ? {} : { notes, focus: step.cells }), ...(more.length ? {} : finish) });
+      more.forEach((say, k) => scene(say, k === more.length - 1 ? finish : { src: step.cage.cells.filter((c) => vals[c]) }));
+    } else {
+      scene(first, { tint: step.units.flatMap((u) => units[u].cells) });
+      more.forEach((say, k) => scene(say, k === more.length - 1 ? finish : { cages: step.inside }));
+    }
     return scenes;
   }
 
@@ -139,5 +169,40 @@ export function explain(step, vals, cand, topo) {
     xWing: 'fish', swordfish: 'fish', jellyfish: 'fish', turbot: 'turbot', wWing: 'wWing', xyWing: 'xyWing', xyzWing: 'xyzWing' }[key] || 'plain';
   const parts = plans[plan]();
   parts.forEach((p, k) => scene(k === parts.length - 1 ? say.slice(k).join(' ') : say[k], p));
+  return scenes;
+}
+
+/** Shows why d can't go in cell i. `vals` should hold only right answers. */
+export function explainWrong(i, d, vals, removed, topo) {
+  const { units, unitsOf, peers } = topo, scenes = [];
+  let cur = {};
+  const scene = (say, patch = {}) => { cur = { ...cur, fresh: 0, ...patch }; if (patch.beams) cur.fresh = patch.beams.length; scenes.push({ ...cur, say }); };
+  const twin = peers[i].find((p) => vals[p] === d);
+  if (twin != null) {
+    const ui = unitsOf[i].find((u) => units[u].cells.includes(twin));
+    if (ui == null) scene(`This cage already has a ${d}, and numbers can’t repeat in a cage.`, { cages: [topo.cageOf[i]], src: [twin] });
+    else scene(`${upper(units[ui].name)} already has ${d === 8 ? 'an' : 'a'} ${d}, and it can only have one.`, { beams: [{ unit: ui, at: twin }], src: [twin] });
+    return scenes;
+  }
+  const cage = topo.cageOf?.[i];
+  if (cage) {
+    const { sum, used, open } = cageState(cage, vals), others = open.length - 1;
+    if (!(fits(open.length, sum, used) & bit(d))) {
+      scene(`This cage has to add up to ${cage.sum}.`, { cages: [cage], src: cage.cells.filter((c) => vals[c]) });
+      scene(!others ? `With ${d} here it would make ${cage.sum - sum + d}.` : sum - d < 1 ? `With ${d} here there’s nothing left for the other ${others === 1 ? 'cell' : `${others} cells`}.`
+        : `With ${d} here, the other ${others === 1 ? 'cell' : `${others} cells`} would have to make ${sum - d}, and there’s no way to do that.`);
+      return scenes;
+    }
+  }
+  const st = makeState(vals, topo, removed);
+  const t = follow(st, topo, i, d) || follow(st, topo, i, d, 90, 3) || follow(st, topo, i, d, 90, 5);
+  if (!t) {
+    scene(`${d} doesn’t break a rule yet, but it leads to a dead end further on. This puzzle has one answer, and it isn’t ${d} here.`);
+    return scenes;
+  }
+  scene(`Nothing clashes with this ${d} yet. Suppose it’s right and see what follows.`, { now: i });
+  if (t.moves.length) scene(`${t.helped ? 'After some crossing off, that' : 'That'} forces ${t.moves.length === 1 ? 'one more number' : `${t.moves.length} more numbers, one after another`}.`, { ghosts: t.moves });
+  scene(`Now ${t.bad}.`, { bad: t.badCells });
+  scene(`So this can’t be ${d}.`, { ghosts: [], bad: [], now: i });
   return scenes;
 }
