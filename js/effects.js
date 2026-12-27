@@ -1,5 +1,6 @@
 // Everything that moves for the joy of it. Nothing in here changes a game, and
-// app.js only calls it when animations are switched on.
+// app.js only calls it when animations are switched on. Dailies get the big
+// ones (`grand`). Other games stay quiet, so the daily feels like an occasion.
 
 /** Nine colours round the wheel, one for each digit. */
 const shade = (k) => `oklch(70% .19 ${(k * 40 + 258) % 360})`;
@@ -7,31 +8,29 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const digitOf = (el) => el?.querySelector('b');
 
 /** A number settling into its cell. */
-export const land = (el) => digitOf(el)?.animate([{ transform: 'scale(.35)', opacity: 0.2 }, { transform: 'scale(1.16)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 230, easing: 'ease-out' });
+export const land = (el, grand) => digitOf(el)?.animate(grand
+  ? [{ transform: 'scale(.35)', opacity: 0.2 }, { transform: 'scale(1.2)', opacity: 1, offset: 0.6 }, { transform: 'none' }]
+  : [{ opacity: 0.3 }, { opacity: 1 }], { duration: grand ? 240 : 130, easing: 'ease-out' });
 
 /** Washes over a finished row, column, box or cage, spreading out from `from`. */
 export function ripple(els, cells, from, far, grand) {
   for (const i of cells) {
     const d = far(i, from);
-    els[i]?.animate([{}, { transform: 'scale(1.16)', backgroundColor: grand ? shade(d) : 'var(--wash)', offset: 0.35 }, {}], { duration: 420, delay: d * 38, easing: 'ease-out' });
+    els[i]?.animate(grand ? [{}, { transform: 'scale(1.16)', backgroundColor: shade(d), offset: 0.35 }, {}] : [{}, { backgroundColor: 'var(--wash-2)', offset: 0.35 }, {}], { duration: 420, delay: d * 38, easing: 'ease-out' });
   }
 }
 
-/** All nine of a number are in, so they hop. */
+/** In a daily, all nine of a number hop once they're in. */
 export const hop = (els, cells) => cells.forEach((i, k) => digitOf(els[i])?.animate([{ transform: 'none' }, { transform: 'translateY(-28%) rotate(-7deg)', offset: 0.35 }, { transform: 'translateY(6%)', offset: 0.75 }, { transform: 'none' }], { duration: 380, delay: 200 + k * 35, easing: 'ease-out' }));
 
 /**
  * Sets out a new puzzle. A daily drops its numbers in one at a time, all the 1s,
- * then the 2s and so on. Anything else fades in across the board.
+ * then the 2s and so on. Anything else just fades in.
  * Returns how long it takes, in milliseconds.
  */
 export function deal(board, els, cells, vals, grand) {
+  if (!grand) { board.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' }); return 0; }
   const given = cells.filter((i) => vals[i]), cages = [...board.querySelectorAll('.cage, .sum')];
-  if (!grand) {
-    for (const i of given) digitOf(els[i])?.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 240, delay: (((i / 9) | 0) + (i % 9)) * 20, easing: 'ease-out', fill: 'backwards' });
-    cages.forEach((c) => c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, fill: 'backwards' }));
-    return 560;
-  }
   board.parentNode.animate([{ transform: 'scale(.9)', opacity: 0 }, { transform: 'scale(1.015)', opacity: 1, offset: 0.7 }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
   // Killer starts nearly empty, so there the cages are what's set out.
   const each = Math.min(45, 1000 / (cages.length || 1));
@@ -48,69 +47,147 @@ export function deal(board, els, cells, vals, grand) {
   return start + given.length * gap + 460;
 }
 
-/** The end of an ordinary game: one wave from the last number placed. */
+/** The end of an ordinary game: a soft wash from the last number placed. */
 export function wave(els, cells, from, far) {
-  for (const i of cells) {
-    const d = far(i, from);
-    els[i]?.animate([{}, { transform: 'scale(1.18)', backgroundColor: 'var(--wash)', offset: 0.4 }, {}], { duration: 420, delay: d * 60, easing: 'ease-out' });
-  }
+  for (const i of cells) els[i]?.animate([{}, { backgroundColor: 'var(--wash-2)', offset: 0.4 }, {}], { duration: 380, delay: far(i, from) * 40, easing: 'ease-out' });
 }
 
 let stopShow = null;
 export const stop = () => stopShow?.();
 
 /**
- * The end of a daily. Colour rolls out from the last number, the board draws
- * breath, and every number bursts off it. `ready` is called when it's time to
- * show the result, or as soon as the player taps.
+ * The end of a daily. Colour rolls out from the last number, then the numbers
+ * light up in turn from 1, each with its own confetti, until the whole board is
+ * lit and everything bursts off it.
+ * Calls on.step(k) as each number lights, on.burst() at the big one, and
+ * on.ready() when it's time for the result, or as soon as the player taps.
  */
-export function celebrate(board, els, cells, vals, from, far, ready) {
+export function celebrate(board, els, cells, vals, from, far, on) {
   stop();
-  const wrap = board.parentNode, burstAt = 1080, resultAt = 2350, timers = [];
+  const wrap = board.parentNode, n = Math.max(...vals.filter((_, i) => cells.includes(i))), show = overlay(), { bits, width: w, height: h } = show;
+  const size = els[cells[0]].getBoundingClientRect().width, timers = [], live = [];
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const move = (el, frames, opts) => { const a = el.animate(frames, opts); live.push(a); return a; };
+  const middle = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  const cannons = (many) => { for (const side of [0, 1]) for (let k = 0; k < many; k++) bits.push(scrap(side ? w + 10 : -10, h * rand(0.55, 0.85), (side ? -1 : 1) * rand(120, 900), -rand(500, 1450))); };
+  const pop = (x, y, many, d, v = 520) => { for (let k = 0; k < many; k++) { const a = rand(0, Math.PI * 2), s = rand(0.2, 1) * v; bits.push(scrap(x, y, Math.cos(a) * s, Math.sin(a) * s - v * 0.35, d)); } };
+
+  // Opening ring, with every number turned down behind it.
   for (const i of cells) {
     const d = far(i, from);
-    for (let ring = 0; ring < 2; ring++) els[i].animate([{}, { transform: `scale(${ring ? 1.08 : 1.2})`, backgroundColor: shade(d * 0.8 + ring * 4), offset: 0.35 }, {}], { duration: 460, delay: d * 48 + ring * 230, easing: 'ease-out' });
-    // The numbers leave with the burst, then come back in a wave.
-    const away = 340 + d * 35, ms = away + 440;
-    digitOf(els[i]).animate([{ opacity: 0, transform: 'scale(.2)' }, { opacity: 0, transform: 'scale(.2)', offset: away / ms }, { opacity: 1, transform: 'scale(1.2)', color: shade(vals[i]), offset: (away + 280) / ms }, { opacity: 1, transform: 'none' }], { duration: ms, delay: burstAt });
+    move(els[i], [{}, { transform: 'scale(1.16)', backgroundColor: shade(d * 0.8), offset: 0.35 }, {}], { duration: 440, delay: d * 36, easing: 'ease-out' });
+    move(digitOf(els[i]), [{}, { opacity: 0.22 }], { duration: 260, delay: 120 + d * 36, fill: 'forwards' });
   }
-  wrap.animate([{ transform: 'none' }, { transform: 'scale(.93) rotate(-.6deg)', offset: 0.42, easing: 'ease-in' }, { transform: 'scale(1.06) rotate(.5deg)', offset: 0.6, easing: 'ease-out' }, { transform: 'scale(.99)', offset: 0.82 }, { transform: 'none' }], { duration: 1000, delay: burstAt - 430, easing: 'ease-in-out' });
 
-  const show = canvas(), { width: w, height: h, bits } = show, size = els[cells[0]].getBoundingClientRect().width;
-  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  // 1 to 9, a little quicker each time.
+  let at = 640;
+  for (let d = 1; d <= n; d++) {
+    later(at, () => {
+      on.step(d - 1);
+      const tint = shade(d);
+      move(wrap, [{ transform: 'none' }, { transform: `scale(${1.008 + d * 0.0015})`, offset: 0.3 }, { transform: 'none' }], { duration: 240, easing: 'ease-out' });
+      for (const i of cells) if (vals[i] === d) {
+        move(els[i], [{ zIndex: 3 }, { zIndex: 3, transform: 'scale(1.34)', backgroundColor: tint, borderRadius: '22%', offset: 0.32 }, { zIndex: 1, transform: 'none', backgroundColor: `color-mix(in oklab, ${tint} 55%, var(--board))` }], { duration: 400, easing: 'ease-out', fill: 'forwards' });
+        move(digitOf(els[i]), [{ opacity: 1 }, { opacity: 1, color: '#fff', transform: 'scale(1.15)', offset: 0.32 }, { opacity: 1, transform: 'none' }], { duration: 400, easing: 'ease-out', fill: 'forwards' });
+        const [x, y] = middle(els[i]);
+        for (let k = 0; k < 6; k++) { const a = rand(0, Math.PI * 2), v = rand(60, 330); bits.push({ ...scrap(x, y, Math.cos(a) * v, Math.sin(a) * v - 190, d), size: rand(5, 10), life: rand(0.7, 1.3) }); }
+        bits.push({ x, y, vx: rand(-130, 130), vy: rand(-620, -330), turn: 0, spin: rand(-6, 6), digit: d, size: size * rand(0.4, 0.6), life: 1.1 });
+      }
+      show.play();
+    });
+    at += 310 - d * 15;
+  }
+
+  const burstAt = at + 330;
+  later(burstAt - 430, () => move(wrap, [{ transform: 'none' }, { transform: 'scale(.9) rotate(-.8deg)', offset: 0.42, easing: 'ease-in' }, { transform: 'scale(1.08) rotate(.7deg)', offset: 0.58, easing: 'ease-out' }, { transform: 'scale(.985) rotate(-.3deg)', offset: 0.8 }, { transform: 'none' }], { duration: 1050, easing: 'ease-in-out' }));
   later(burstAt, () => {
-    const box = board.getBoundingClientRect(), mx = box.x + box.width / 2, my = box.y + box.height / 2;
-    show.play();
+    on.burst();
+    const [mx, my] = middle(board);
+    live.splice(0).forEach((a) => a.effect.target !== wrap && a.cancel());
     for (const i of cells) {
-      const r = els[i].getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
-      bits.push({ x, y, vx: (x - mx) * rand(1.4, 3.2) + rand(-90, 90), vy: (y - my) * 1.6 - rand(420, 980), turn: rand(-0.3, 0.3), spin: rand(-7, 7), digit: vals[i], size: size * rand(0.7, 1.15) });
+      const [x, y] = middle(els[i]), d = far(i, from), away = 420 + d * 35, ms = away + 440, tint = shade(vals[i]);
+      move(els[i], [{ backgroundColor: `color-mix(in oklab, ${tint} 55%, var(--board))` }, {}], { duration: 700, easing: 'ease-out' });
+      // The numbers leave, then come back in a wave.
+      move(digitOf(els[i]), [{ opacity: 0, transform: 'scale(.2)' }, { opacity: 0, transform: 'scale(.2)', offset: away / ms }, { opacity: 1, transform: 'scale(1.2)', color: tint, offset: (away + 280) / ms }, { opacity: 1, transform: 'none' }], { duration: ms });
+      bits.push({ x, y, vx: (x - mx) * rand(1.4, 3.4) + rand(-100, 100), vy: (y - my) * 1.6 - rand(480, 1080), turn: rand(-0.3, 0.3), spin: rand(-7, 7), digit: vals[i], size: size * rand(0.75, 1.3) });
     }
-    for (let k = 0; k < 90; k++) { const a = rand(0, Math.PI * 2), v = rand(200, 900); bits.push(scrap(mx, my, Math.cos(a) * v, Math.sin(a) * v - 350)); }
+    pop(mx, my, 150, 0, 1000);
+    cannons(60);
+    show.play();
   });
+  // Three more, up above the board, while the numbers come home.
+  [[0.22, 0.2], [0.8, 0.16], [0.5, 0.1]].forEach(([x, y], k) => later(burstAt + 380 + k * 230, () => { pop(w * x, h * y, 45, 1 + ((k * 3 + 1) % 9), 480); show.play(); }));
+
   let shown = false;
   const result = () => {
     if (shown) return;
     shown = true;
     removeEventListener('click', skip, true);
-    ready();
-    // One more from each side, over the top of the result.
+    timers.forEach(clearTimeout); live.splice(0).forEach((a) => a.cancel());
+    on.ready();
+    cannons(55);
     show.play(true);
-    for (const side of [0, 1]) for (let k = 0; k < 55; k++) bits.push(scrap(side ? w + 10 : -10, h * rand(0.55, 0.8), (side ? -1 : 1) * rand(120, 820), -rand(500, 1350)));
   };
-  later(resultAt, result);
+  later(burstAt + 1250, result);
   // The tap that placed the last number doesn't count, and a skip waits for its
   // own tap to finish so that it can't land on the result.
   const began = performance.now(), skip = () => performance.now() - began > 500 && later(0, result);
   addEventListener('click', skip, true);
-  stopShow = () => { timers.forEach(clearTimeout); removeEventListener('click', skip, true); show.end(); stopShow = null; };
+  stopShow = () => { timers.forEach(clearTimeout); live.forEach((a) => a.cancel()); removeEventListener('click', skip, true); show.end(); stopShow = null; };
 }
-const scrap = (x, y, vx, vy) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.3, fill: shade((Math.random() * 9) | 0), drag: rand(0.6, 1.5) });
 
-/** A see-through layer over everything, for whatever's flying about. */
-function canvas() {
-  const el = document.createElement('canvas'), x = el.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1), width = innerWidth, height = innerHeight, bits = [], stamps = {};
-  el.className = 'show'; el.width = width * dpr; el.height = height * dpr; el.setAttribute('aria-hidden', 'true');
-  document.body.append(el);
+/**
+ * Confetti that keeps falling behind a daily's result for as long as it's open,
+ * with a small pop every so often that counts round from 1 to 9 again. It's
+ * faint enough to read over, and stops when the sheet's contents go.
+ */
+export function rain(sheet) {
+  const css = getComputedStyle(sheet), pad = (side) => parseFloat(css[`padding${side}`]);
+  const s = stage(0, 0), { el, bits } = s;
+  const fit = () => {
+    const w = sheet.clientWidth, h = sheet.clientHeight;
+    if (!w || (w === s.width && h === s.height)) return;
+    s.resize(w, h);
+    // Sticks to the top of the sheet, taking up no room, however it's scrolled.
+    el.style.cssText = `top:${-pad('Top')}px;width:${w}px;height:${h}px;margin:${-pad('Top')}px ${-pad('Right')}px ${pad('Top') - h}px ${-pad('Left')}px`;
+  };
+  el.className = 'rain';
+  fit();
+  sheet.prepend(el);
+  const watch = new ResizeObserver(() => (el.isConnected ? fit() : watch.disconnect()));
+  watch.observe(sheet);
+  let drip = 0, beat = 1.6, d = 0;
+  s.alpha = 0.6;
+  s.each = (dt) => {
+    if ((drip -= dt) < 0 && bits.length < 90) {
+      drip = 0.11;
+      const b = { ...scrap(rand(0, s.width), -16, rand(-30, 30), 80), sink: rand(70, 150) };
+      bits.push(Math.random() < 0.18 ? { ...b, digit: 1 + ((Math.random() * 9) | 0), size: rand(16, 28), spin: rand(-1.5, 1.5), turn: rand(-0.5, 0.5) } : b);
+    }
+    if ((beat -= dt) < 0) {
+      beat = 2.2; d = (d % 9) + 1;
+      const x = s.width * rand(0.12, 0.88), y = s.height * rand(0.08, 0.6);
+      for (let k = 0; k < 16; k++) { const a = rand(0, Math.PI * 2), v = rand(60, 260); bits.push({ ...scrap(x, y, Math.cos(a) * v, Math.sin(a) * v - 90, d), size: rand(5, 10), sink: 130, life: rand(1, 1.8) }); }
+      bits.push({ x, y, vx: rand(-20, 20), vy: -190, turn: 0, spin: rand(-1, 1), digit: d, size: 34, drag: 1, sink: 120, flip: 0, life: 1.7 });
+    }
+  };
+  s.play();
+}
+
+/** One piece of confetti, in digit `d`'s colour or any. `sink` is how fast it ends up falling. */
+const scrap = (x, y, vx, vy, d) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.3, fill: shade(d || (Math.random() * 9) | 0), drag: rand(0.6, 1.5), sink: 260 });
+
+/** A see-through layer over the whole app. */
+function overlay() {
+  const s = stage(innerWidth, innerHeight);
+  s.el.className = 'show';
+  document.body.append(s.el);
+  return s;
+}
+/** A canvas, and whatever's flying about on it. */
+function stage(width, height) {
+  const el = document.createElement('canvas'), x = el.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1), bits = [], stamps = {};
+  el.setAttribute('aria-hidden', 'true');
   // Drawing each number once and copying it is far quicker than drawing text.
   const stamp = (d) => {
     if (stamps[d]) return stamps[d];
@@ -120,17 +197,27 @@ function canvas() {
     return (stamps[d] = c);
   };
   let last = 0, frame = 0, over = false;
-  const end = () => { cancelAnimationFrame(frame); frame = 0; el.remove(); };
+  const s = {
+    el, bits, width, height, alpha: 1, each: null,
+    resize(w, h) { s.width = w; s.height = h; el.width = w * dpr; el.height = h * dpr; },
+    end() { cancelAnimationFrame(frame); frame = 0; el.remove(); },
+    play(final) { over ||= !!final; if (!frame) { last = 0; frame = requestAnimationFrame(draw); } },
+  };
   const draw = (now) => {
+    frame = 0;
+    if (!el.isConnected) return;
     const dt = Math.min(0.033, (now - (last || now)) / 1000);
     last = now;
+    s.each?.(dt);
     x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, el.width, el.height);
     for (let k = bits.length; k--;) {
       const b = bits[k];
-      b.vy += (b.digit ? 1500 : 1150) * dt;
-      if (b.drag) { b.vx -= b.vx * b.drag * dt; if (b.vy > 260) b.vy -= (b.vy - 260) * 4 * dt; b.flip += 9 * dt; }
+      b.vy += (b.sink ? 1150 : 1500) * dt;
+      if (b.sink) { b.vx -= b.vx * b.drag * dt; if (b.vy > b.sink) b.vy -= (b.vy - b.sink) * Math.min(1, 5 * dt) + 1150 * dt; b.flip += 9 * dt; }
       b.x += b.vx * dt; b.y += b.vy * dt; b.turn += b.spin * dt;
-      if (b.y > height + 60) { bits.splice(k, 1); continue; }
+      if (b.life) b.life = Math.max(1e-6, b.life - dt);
+      if (b.y > s.height + 60 || b.life < 0.01) { bits.splice(k, 1); continue; }
+      x.globalAlpha = s.alpha * (b.life ? Math.min(1, b.life / 0.35) : 1);
       x.setTransform(dpr, 0, 0, dpr, b.x * dpr, b.y * dpr); x.rotate(b.turn);
       if (b.digit) x.drawImage(stamp(b.digit), -b.size / 2, -b.size / 2, b.size, b.size);
       else {
@@ -138,10 +225,10 @@ function canvas() {
         if (b.round) { x.beginPath(); x.arc(0, 0, b.size * 0.4, 0, 7); x.fill(); } else { x.scale(1, Math.cos(b.flip)); x.fillRect(-b.size / 2, (-b.size * b.long) / 2, b.size, b.size * b.long); }
       }
     }
-    frame = bits.length ? requestAnimationFrame(draw) : 0;
-    if (!frame && over) end();
+    if (bits.length || s.each) frame = requestAnimationFrame(draw); else if (over) s.end();
   };
-  return { width, height, bits, end, play: (final) => { over ||= !!final; if (!frame) { last = 0; frame = requestAnimationFrame(draw); } } };
+  s.resize(width, height);
+  return s;
 }
 
 /** Runs a time up from nothing. */

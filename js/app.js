@@ -731,7 +731,7 @@ function goalCheck(i, crossed = 0) {
 /** How far apart two cells are. */
 const far = (a, b) => Math.hypot(rowOf(a) - rowOf(b), colOf(a) - colOf(b));
 function afterMove(i, wrong) {
-  if (animated() && !isBad(i)) fx.land(cellEls[i]);
+  if (animated() && !isBad(i)) fx.land(cellEls[i], g.kind === 'daily');
   if (g.values.every(Boolean)) {
     if (g.values.every((v, k) => v === +g.solution[k])) return win();
     if (S.errors !== 'answers') toast('The board’s full, but something isn’t right.', { label: 'Show me', run: check });
@@ -740,7 +740,7 @@ function afterMove(i, wrong) {
   if (!wrong && animated()) {
     const t = topo(), right = (c) => g.values[c] === +g.solution[c], same = t.cells.filter((c) => g.values[c] === g.values[i]);
     for (const ui of t.unitsOf[i]) if (t.units[ui].cells.every(right)) fx.ripple(cellEls, t.units[ui].cells, i, far, g.kind === 'daily');
-    if (same.length === t.n && same.every(right)) fx.hop(cellEls, same);
+    if (g.kind === 'daily' && same.length === t.n && same.every(right)) fx.hop(cellEls, same);
   }
   if (S.autoFinish && !g.offered && g.values.every((v, k) => !v || v === +g.solution[k])) {
     const c = candidates(g.values, topo()), left = c.filter(Boolean);
@@ -759,7 +759,7 @@ async function finish() {
     if (g !== mine || view !== 'game') { busy = false; return; }
     edit(() => (g.values[i] = +g.solution[i]), 2);
     paint();
-    if (animated()) { fx.land(cellEls[i]); await new Promise((r) => setTimeout(r, 70)); }
+    if (animated()) { fx.land(cellEls[i], g.kind === 'daily'); await new Promise((r) => setTimeout(r, 70)); }
   }
   busy = false;
   if (g.values.every((v, k) => v === +g.solution[k])) win(); else { saveGame(); paint(); }
@@ -808,7 +808,8 @@ function win() {
   games = games.filter((x) => x.id !== g.id);
   save('games', games);
   lock = 0; sel = new Set(); cursor = -1; hideToast(); render();
-  buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11);
+  const grand = g.kind === 'daily' && !g.revealed && animated(), cheer = () => { buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11); };
+  if (!grand) cheer();
   let note = '', fresh = [];
   const t = Math.floor(g.t), help = g.hints + g.checks;
   if (!g.revealed && g.log?.length > 5 && g.kind !== 'practice' && g.kind !== 'tour') {
@@ -835,11 +836,13 @@ function win() {
     fresh.forEach((b) => (badges[b.id] = Date.now()));
     if (fresh.length) save('badges', badges);
   }
-  const mine = g, grand = g.kind === 'daily' && !g.revealed && animated(), from = g.log?.at(-1)?.[1] ?? 40;
+  const mine = g, from = g.log?.at(-1)?.[1] ?? 40;
   const result = () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh }; paint(); resultSheet(note, fresh, grand); };
-  if (grand) return fx.celebrate($('#board'), cellEls, topo().cells, g.values, from, far, result);
+  if (grand) return fx.celebrate($('#board'), cellEls, topo().cells, g.values, from, far, {
+    ready: result, burst: cheer, step: (k) => { buzz(12); tone([[262, 294, 330, 349, 392, 440, 494, 523, 587][k]], 0.16); },
+  });
   if (animated()) fx.wave(cellEls, topo().cells, from, far);
-  setTimeout(result, animated() ? 1000 : 100);
+  setTimeout(result, animated() ? 750 : 100);
 }
 function resultSheet(note, fresh, grand) {
   const { kind } = g, name = levelById(g.diff).name, tip = weakest(coach, 99).find((w) => g.asked?.[w.key] && !NO_PRACTICE.includes(w.key));
@@ -856,6 +859,7 @@ function resultSheet(note, fresh, grand) {
     ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
     <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
+  if (kind === 'daily' && !g.revealed && animated()) fx.rain(sheet);
 }
 
 // ---- hints
