@@ -18,7 +18,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 
 ## Before you release a change
 
-Run `npm run stamp`. It updates the version in `sw.js`, which is how installed copies notice there's something new. `npm test` fails if you forget.
+Run `npm run stamp`. It updates the version in `sw.js`, which is how installed copies notice there's something new. They fetch it in the background and switch over by themselves the next time nobody's in the middle of anything. `npm test` fails if you forget.
 
 ## Layout
 
@@ -31,6 +31,7 @@ Run `npm run stamp`. It updates the version in `sw.js`, which is how installed c
 | `js/examples.js` | A position for each technique. Made by `scripts/examples.mjs`, not by hand |
 | `js/coach.js` | What to practise, and where a finished game got stuck |
 | `js/tour.js` | The guided first game |
+| `js/effects.js` | Animations for dealing, playing and winning. Dailies get the big ones |
 | `js/scan.js` | Finds a grid in a photo and reads it |
 | `js/digits.js` | The digit reader's weights |
 | `js/app.js` | Screens, input, game state |
@@ -46,6 +47,6 @@ The digit reader is a small neural network trained on printed digits drawn from 
 
 ## Tests
 
-`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright. To run only some of its groups, name them: `node tests/ui.mjs "" killer,scan`. `npm run test:offline` loads the app once, stops the server, then plays.
+`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright. To run only some of its groups, name them: `node tests/ui.mjs "" killer,scan`. `npm run test:offline` loads the app once, stops the server, then plays. `npm run test:update` releases new versions under a running app.
 
 The font is Atkinson Hyperlegible Next, under the licence in `fonts/LICENSE.txt`.

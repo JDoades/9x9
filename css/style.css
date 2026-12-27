@@ -58,11 +58,14 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .list .row + .row, .saved + .saved, .tech + .tech, .recent li + li { border-top: 1px solid var(--line); }
 .row .end { display: flex; align-items: center; gap: .3rem; font-weight: 600; white-space: nowrap; }
 .card { background: var(--raise); border-radius: 1rem; padding: .7rem .9rem; } .card > .ic, .card .end { color: var(--pen); } .page-head + .card { margin-bottom: 1rem; }
-.kinds { margin-top: 1rem; } .kinds .hintline { margin-bottom: 0; } .gap { height: .8rem; } .section.first { margin-top: 0; }
+.daily { margin-top: 1rem; } .text-btn + .daily { margin-top: .5rem; } .daily > .ic:last-child { width: 1.2rem; height: 1.2rem; margin-left: -.3rem; } .gap { height: .8rem; } .section.first { margin-top: 0; }
 .flame { display: inline-flex; align-items: center; gap: .15rem; color: var(--pen); font-weight: 650; margin-left: .35rem; white-space: nowrap; } .flame .ic { width: 1.05rem; height: 1.05rem; }
 .boxes { display: flex; flex-wrap: wrap; gap: .5rem; } .boxes button { flex: 1 1 22%; min-width: 0; min-height: 5.6rem; display: grid; justify-items: center; align-content: center; gap: .3rem; padding: .5rem .1rem; border-radius: .9rem; background: var(--raise); text-align: center; line-height: 1.15; } .boxes.by3 button { flex-basis: 30%; }
 .boxes .dots { width: 1.35rem; } .boxes .ic { width: 1.35rem; height: 1.35rem; } .boxes strong { font-size: clamp(.74rem, 3.5vw, .9rem); font-weight: 650; } .boxes span:last-child { font-size: .82rem; color: var(--pen); font-weight: 600; }
 .boxes .open { background: var(--wash-2); } .boxes .late { background: var(--wash); } .boxes .late span:last-child { color: var(--ink); } .boxes .done { background: var(--pen); color: var(--on-pen); } .boxes .done span:last-child { color: inherit; }
+.boxes.choose button { box-shadow: inset 0 0 0 1px var(--line); background: var(--raise); color: var(--ink); min-height: 5.2rem; } .choose .ic { color: var(--pen); } .choose span:last-child:empty { display: none; } .boxes.choose .done span:last-child { color: var(--pen); }
+.boxes.choose [aria-pressed=true] { box-shadow: inset 0 0 0 2.5px var(--pen); background: var(--wash-2); }
+.btn.go { display: flex; align-items: center; justify-content: center; gap: .4rem; width: 100%; min-height: 3.6rem; margin-top: 1rem; font-size: 1.15rem; }
 .duo { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6rem; } .duo .btn { display: flex; align-items: center; justify-content: center; gap: .5rem; }
 .dots { display: grid; grid-template-columns: repeat(3, 1fr); gap: .19rem; width: 1.5rem; flex: none; }
 .dots i { aspect-ratio: 1; border-radius: 50%; background: var(--line); } .dots .on { background: var(--pen); }
@@ -173,6 +176,11 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
   .game .tools { grid-template-columns: repeat(4, 1fr); } .game .pad { grid-template-columns: repeat(3, 1fr); flex: 0 1 17rem; min-height: 0; } .key { min-height: 0; } .tool { min-height: 2.8rem; }
   .game[data-guide] { --size: min(100dvh - 4.8rem - env(safe-area-inset-top) - env(safe-area-inset-bottom), 100vw - 19rem, 48rem) !important; } .game[data-guide] .tools { grid-template-columns: repeat(7, 1fr); } .game[data-guide] .pad { grid-template-columns: repeat(9, 1fr); flex: 0 1 5.6rem; } .game[data-guide] .key { flex-direction: column; gap: 0; } .game[data-guide] .key small { margin-top: .22rem; } .game[data-guide] .guide { padding-top: .5rem; font-size: .95rem; line-height: 1.3; }
 }
+
+/* ---- the end of a daily */
+.show { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 30; pointer-events: none; }
+.grand > * { animation: rise .45s cubic-bezier(.2, .9, .3, 1.2) backwards; } .grand > :nth-child(2) { animation-delay: .06s; } .grand > :nth-child(3) { animation-delay: .5s; } .grand > :nth-child(4) { animation-delay: .62s; } .grand > :nth-child(n+5) { animation-delay: .74s; } .grand > .stack { animation-delay: .1s; }
+.grand .streak .ic { animation: flicker .7s .9s ease-in-out 3 alternate; } @keyframes flicker { to { transform: scale(1.35) rotate(-6deg); } }
 
 /* ---- sheets and toasts */
 #sheet-wrap { position: fixed; inset: 0; z-index: 10; background: #0007; display: flex; align-items: flex-end; justify-content: center; }

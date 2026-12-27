@@ -10,6 +10,7 @@ export const ICONS = {
   colour: '<path d="M12 3.500s6.500 6.700 6.500 11a6.500 6.500 0 01-13 0c0-4.300 6.500-11 6.500-11z"/><path d="M9 15.500a3 3 0 003 3"/>',
   hint: '<path d="M9 18h6M10 21h4M8.500 14.500a6 6 0 117 0c-.6.500-1 1.200-1 2v1h-5v-1c0-.8-.4-1.500-1-2z"/>',
   play: '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
   pause: '<path d="M8.500 5v14M15.500 5v14"/>',
   tabPlay: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.300 4v16M14.700 4v16M4 9.300h16M4 14.700h16"/>',
   tabDaily: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/>',

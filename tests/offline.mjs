@@ -39,8 +39,9 @@ try {
   assert.equal(made, 30);
   console.log(`ok   ${made} new puzzles made`);
   await page.locator('[data-act=variant][data-v=classic]').tap();
-  for (const { id: d } of levelsFor('classic')) { await page.locator(`[data-act=playDaily][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=leave]').tap(); }
-  await page.locator('[data-act=playDaily][data-d=hard]').tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=hint]').tap(); await page.locator('#hintbox').waitFor(); await page.locator('[data-act=hintClose]').tap(); await page.locator('[data-act=leave]').tap();
+  const daily = async (d) => { await page.locator('[data-act=daily]').tap(); await page.locator(`[data-act=pickDiff][data-d=${d}]`).tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); };
+  for (const { id: d } of levelsFor('classic')) { await daily(d); await page.locator('[data-act=leave]').tap(); }
+  await daily('hard'); await page.locator('[data-act=hint]').tap(); await page.locator('#hintbox').waitFor(); await page.locator('[data-act=hintClose]').tap(); await page.locator('[data-act=leave]').tap();
   console.log('ok   daily and hints');
   await page.locator('#tabs [data-v=learn]').tap(); await page.locator('[data-act=watch][data-k=xWing]').tap(); await page.locator('.player').waitFor(); await page.locator('[data-act=practise]').tap(); await page.locator('.tools').waitFor(); await page.locator('[data-act=leave]').tap();
   console.log('ok   worked examples and practice');
