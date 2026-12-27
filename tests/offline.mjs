@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { levelsFor } from '../js/engine.js';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url).pathname;
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2', webmanifest: 'application/manifest+json' };
@@ -25,21 +26,28 @@ try {
   page = await ctx.newPage();
   const problems = [], outside = [];
   page.on('pageerror', (e) => problems.push(e.stack)); page.on('requestfailed', (q) => problems.push(q.url()));
-  page.on('request', (q) => { if (!q.url().startsWith(url) && !q.url().startsWith('data:')) outside.push(q.url()); });
+  page.on('request', (q) => { if (!q.url().startsWith(url) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
   await page.goto(url);
   // An empty pool forces every puzzle to be made now, in the worker.
-  for (const v of ['classic', 'diagonal', 'hyper']) for (const d of ['beginner', 'easy', 'medium', 'hard', 'expert', 'evil', 'nightmare']) {
+  let made = 0;
+  for (const v of ['classic', 'diagonal', 'hyper', 'killer', 'six']) for (const { id: d } of levelsFor(v)) {
+    made++;
     await page.locator(`[data-act=variant][data-v=${v}]`).tap();
     await page.evaluate(() => localStorage.removeItem('9x9:pool'));
     await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=leave]').tap();
   }
-  console.log('ok   21 new puzzles made');
-  await page.locator('[data-act=playDaily]').tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=hint]').tap(); await page.locator('#hintbox').waitFor(); await page.locator('[data-act=hintClose]').tap(); await page.locator('[data-act=leave]').tap();
+  assert.equal(made, 30);
+  console.log(`ok   ${made} new puzzles made`);
+  await page.locator('[data-act=variant][data-v=classic]').tap();
+  for (const { id: d } of levelsFor('classic')) { await page.locator(`[data-act=playDaily][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=leave]').tap(); }
+  await page.locator('[data-act=playDaily][data-d=hard]').tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=hint]').tap(); await page.locator('#hintbox').waitFor(); await page.locator('[data-act=hintClose]').tap(); await page.locator('[data-act=leave]').tap();
   console.log('ok   daily and hints');
-  await page.locator('#tabs [data-v=learn]').tap(); await page.locator('[data-k=xWing]').tap(); await page.locator('#board').waitFor();
-  console.log('ok   practice');
+  await page.locator('#tabs [data-v=learn]').tap(); await page.locator('[data-act=watch][data-k=xWing]').tap(); await page.locator('.player').waitFor(); await page.locator('[data-act=practise]').tap(); await page.locator('.tools').waitFor(); await page.locator('[data-act=leave]').tap();
+  console.log('ok   worked examples and practice');
+  await page.locator('#tabs [data-v=home]').tap(); const [f] = await Promise.all([page.waitForEvent('filechooser'), page.locator('[data-act=scan]').tap()]); await f.setFiles(`${root}icons/icon-512.png`); await page.locator('#sheet h2', { hasText: 'Couldn’t read' }).waitFor(); await page.locator('#sheet [data-act=create]').tap(); await page.locator('#board').waitFor();
+  console.log('ok   the photo reader runs');
   assert.ok(await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('16px "Atkinson Next"') && [...document.fonts].some((f) => f.status === 'loaded'); }));
-  await page.goto('about:blank'); await page.goto(`${url}#daily`); await page.locator('#board').waitFor();
+  await page.goto('about:blank'); await page.goto(`${url}#daily`); await page.locator('.boxes').waitFor();
   console.log('ok   opens again from a link, font loaded');
   assert.deepEqual(problems, []); assert.deepEqual(outside, []);
   console.log('Fully offline.');

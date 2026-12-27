@@ -4,7 +4,7 @@
 
 import { ALL, POP, bit, popcount, digitsOf, lowDigit, rowOf, colOf, cellName, list } from './bits.js';
 import { CAGE_TECHNIQUES, makeCages, pruneCage } from './cages.js';
-export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName };
+export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName, list };
 
 export const LEVELS = [
   { id: 'beginner', name: 'Beginner', level: 1, clues: 45, blurb: 'Lots filled in. A gentle warm-up.' },
@@ -789,7 +789,7 @@ export function generateKiller({ diff = 'easy', seed = `${Date.now()}${Math.rand
 
 /** Finds a puzzle that needs one technique and winds it forward to that moment. */
 export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, attempts = 1500 }) {
-  const rng = makeRng(seed), want = TECHNIQUES.find((t) => t.key === key), diff = LEVELS.find((l) => l.level === want.level).id;
+  const rng = makeRng(seed), want = TECHNIQUES.find((t) => t.key === key), diff = want.killer && want.level === 1 ? 'medium' : LEVELS.find((l) => l.level === want.level).id, cap = levelById(diff).level;
   for (let n = 1; n <= attempts; n++) {
     let topo = topology('classic'), given, solution, cages;
     if (want.killer) {
@@ -802,7 +802,7 @@ export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, 
     }
     const st = makeState(given, topo), removed = new Uint16Array(81);
     for (;;) {
-      const s = nextStep(st, topo, want.level);
+      const s = nextStep(st, topo, cap);
       if (!s) break;
       if (s.key === key) {
         return { variant: topo.variant, diff, given: given.join(''), solution: solution.join(''), cages,

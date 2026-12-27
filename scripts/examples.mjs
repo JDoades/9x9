@@ -8,7 +8,7 @@ import { explain } from '../js/explain.js';
 const RARE = ['hiddenQuad', 'jellyfish', 'nakedQuad', 'hiddenTriple', 'swordfish', 'bug', 'colouring'];
 const found = {}, start = Date.now(), diffs = ['easy', 'medium', 'hard', 'expert', 'evil', 'nightmare'];
 /** Lower is clearer: fewer steps, fuller board, less to cross off. */
-const cost = (s, st, topo, scenes) => scenes.length * 3 + topo.cells.filter((c) => !st.vals[c]).length * 0.4 + s.cells.length * 2 + Math.max(0, s.elim.length - 4) + (scenes.length < 3 && s.level === 1 ? 20 : 0);
+const cost = (s, st, topo, scenes) => scenes.length * 3 + (s.inside?.length || 0) * 4 + scenes.reduce((a, x) => a + x.say.length, 0) / 15 + topo.cells.filter((c) => !st.vals[c]).length * 0.4 + s.cells.length * 2 + Math.max(0, s.elim.length - 4) + (scenes.length < 3 && s.level === 1 ? 20 : 0);
 for (let n = 0; Date.now() - start < 55000; n++) {
   const variant = n % 4 === 3 ? 'killer' : 'classic', levels = variant === 'killer' ? ['easy', 'medium', 'hard', 'expert'] : diffs;
   const p = E.generate({ variant, diff: levels[(n >> 2) % levels.length], seed: `example${n}`, attempts: 40 });

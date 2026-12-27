@@ -1,6 +1,16 @@
 # 9×9
 
-A sudoku app for phones that installs to the home screen and works offline. Plain HTML, CSS and JavaScript, with no dependencies, no build step and no server.
+A sudoku app for phones that installs to the home screen and works offline. Plain HTML, CSS and JavaScript, with no dependencies, no build step and no server. It's live at https://9x9.doad.es.
+
+## What's in it
+
+- Classic, Diagonal, Hyper, Killer and 6×6, with a daily puzzle at every difficulty of each.
+- Hints that start with a free nudge and end with the move played out on the board. "Why?" does the same for a wrong number.
+- Possibles for the selected cell or the whole board, notes, colours, and a choice of when mistakes show.
+- A replay of each finished game that stops where you got stuck.
+- A worked example of all 31 techniques, practice for most of them, and suggestions based on the hints you've needed.
+- Links that challenge a friend to beat your time, and emoji results for the dailies.
+- Puzzles from paper, typed in or read from a photo.
 
 ## Run it
 
@@ -15,16 +25,27 @@ Run `npm run stamp`. It updates the version in `sw.js`, which is how installed c
 | File | What it does |
 | --- | --- |
 | `js/engine.js` | Solver, generator, technique-based grading and hints |
-| `js/explain.js` | Breaks a hint into animated steps |
+| `js/cages.js` | Killer cages: making them, their totals, their techniques |
+| `js/bits.js` | Small helpers the engine files share |
+| `js/explain.js` | Breaks a hint, or a wrong number, into animated steps |
+| `js/examples.js` | A position for each technique. Made by `scripts/examples.mjs`, not by hand |
+| `js/coach.js` | What to practise, and where a finished game got stuck |
+| `js/tour.js` | The guided first game |
+| `js/scan.js` | Finds a grid in a photo and reads it |
+| `js/digits.js` | The digit reader's weights |
 | `js/app.js` | Screens, input, game state |
 | `js/store.js` | Saving, backups, puzzle pool, web worker |
 | `js/content.js` | Icons, technique descriptions, badges |
 | `sw.js` | Offline cache |
 
-Difficulty comes from the hardest technique a puzzle needs, not from how many numbers are filled in. Changing the generator or the technique order changes which puzzle each daily date produces.
+Difficulty comes from the hardest technique a puzzle needs, not from how many numbers are filled in. Changing the generator or the technique order changes which puzzle each daily date produces, and a test fails if that happens.
+
+If you change a technique or how it's explained, run `node scripts/examples.mjs` to pick the worked examples again. It takes about a minute.
+
+The digit reader is a small neural network trained on printed digits drawn from free fonts, then blurred, tilted and shaded. It runs on the phone, and photos never leave it. It expects printed numbers, not handwriting.
 
 ## Tests
 
-`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright. `npm run test:offline` loads the app once, stops the server, then plays.
+`npm test` checks the engine: one solution per puzzle, correct grading, and no logical step that contradicts the answer. `npm run test:ui` plays the app in a phone-sized Chromium and needs Playwright. To run only some of its groups, name them: `node tests/ui.mjs "" killer,scan`. `npm run test:offline` loads the app once, stops the server, then plays.
 
 The font is Atkinson Hyperlegible Next, under the licence in `fonts/LICENSE.txt`.

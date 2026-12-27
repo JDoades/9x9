@@ -16,8 +16,9 @@ const url = `http://localhost:${server.address().port}/`;
 const browser = await chromium.launch();
 async function run(group, fn) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined });
-  if (group !== 'install') await ctx.addInitScript(() => { localStorage['9x9:installAsked'] ??= Date.now(); });
+  if (group !== 'install') await ctx.addInitScript(() => { try { localStorage['9x9:installAsked'] ??= Date.now(); } catch {} }); // about:blank has no storage
   const page = await ctx.newPage();
+  page.setDefaultTimeout(12000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.stack)); page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   const shot = (n) => shots && page.screenshot({ path: `${shots}/${n}.png` });
@@ -25,9 +26,12 @@ async function run(group, fn) {
   const key = (d) => page.locator('.key').nth(d - 1);
   const act = (a) => page.locator(`[data-act="${a}"]:visible`).first();
   const game = () => page.evaluate(() => JSON.parse(localStorage['9x9:games'])[0]);
+  const start = async (d, v) => { if (v) await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); return game(); };
+  const at = (i) => page.locator(`.cell[data-i="${i}"]`);
+  const fill = async (g, stop = 0) => { for (const i of empties(g).slice(0, stop || 81)) { if (await page.locator('.result').count()) break; if (await at(i).locator('b').count()) continue; await at(i).click(); await page.keyboard.press(g.solution[i]); } };
   const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { await shot(`failure-${group}`); console.log('FAIL', name); throw e; } };
   await page.goto(url);
-  await fn({ page, ctx, shot, cell, key, act, game, step });
+  await fn({ page, ctx, shot, cell, key, act, game, step, start, at, fill });
   assert.deepEqual(errors, [], group);
   await ctx.close();
 }
@@ -35,8 +39,8 @@ const empties = (g) => [...g.given].map((c, i) => (c === '0' ? i : -1)).filter((
 
 const groups = {
   play: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await step('home lists seven difficulties and has no text boxes', async () => { assert.equal(await page.locator('[data-act=newGame]').count(), 7); assert.equal(await page.locator('input, textarea, [contenteditable]').count(), 0); await shot('home'); });
-    await page.locator('[data-d=hard]').click(); await page.locator('#board').waitFor();
+    await step('home lists seven difficulties, new and daily, and has no text boxes', async () => { assert.equal(await page.locator('[data-act=newGame]').count(), 7); assert.equal(await page.locator('.boxes [data-act=playDaily]').count(), 7); assert.equal(await page.locator('input, textarea, [contenteditable]').count(), 0); await shot('home'); });
+    await page.locator('[data-act=newGame][data-d=hard]').click(); await page.locator('#board').waitFor();
     let g = await game(), e = empties(g);
     await step('nothing overflows the screen', async () => {
       for (const s of [[320, 568], [375, 667], [390, 844], [844, 390], [820, 1180], [1280, 800]]) {
@@ -58,7 +62,7 @@ const groups = {
     });
   },
   possibles: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await page.locator('[data-d=hard]').click(); await page.locator('#board').waitFor();
+    await page.locator('[data-act=newGame][data-d=hard]').click(); await page.locator('#board').waitFor();
     const g = await game(), e = empties(g);
     await step('possibles show for the selected cell only', async () => {
       await cell(e[2]).tap(); await act('poss').tap(); await shot('possibles-one');
@@ -73,10 +77,10 @@ const groups = {
     await step('holding a number locks it', async () => { const d = +g.solution[e[3]], b = await key(d).boundingBox(); await page.mouse.move(b.x + 9, b.y + 9); await page.mouse.down(); await page.waitForTimeout(450); await page.mouse.up(); assert.match(await key(d).getAttribute('class'), /locked/); await cell(e[3]).tap(); assert.equal((await game()).values[e[3]], d); await shot('locked'); if (await page.locator('.key.locked').count()) await key(d).tap(); });
     await step('colours', async () => { await cell(e[4]).tap(); await act('colour').tap(); await key(4).tap(); assert.equal((await game()).colors[e[4]], 4); await shot('colour'); await act('colour').tap(); });
     await step('pause hides the board', async () => { await page.locator('#clock').tap(); assert.ok(await page.locator('#cover').isVisible()); await shot('paused'); await page.locator('#cover').tap(); });
-    await step('hint clears wrong numbers first', async () => { await cell(e[1]).tap(); await key((+g.solution[e[1]] % 9) + 1).tap(); await act('hint').tap(); assert.match(await page.locator('#hintbox').textContent(), /wrong/); await act('hintApply').tap(); assert.equal((await game()).values[e[1]], 0); });
+    await step('hint clears wrong numbers first', async () => { await cell(e[1]).tap(); await key((+g.solution[e[1]] % 9) + 1).tap(); await act('erase').tap(); await key((+g.solution[e[1]] % 9) + 1).tap(); await cell(e[6]).tap(); await act('hint').tap(); assert.match(await page.locator('#hintbox').textContent(), /wrong/); await act('hintApply').tap(); assert.equal((await game()).values[e[1]], 0); });
   },
   finish: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await page.locator('[data-d=hard]').click(); await page.locator('#board').waitFor();
+    await page.locator('[data-act=newGame][data-d=hard]').click(); await page.locator('#board').waitFor();
     await step('possibles start on one cell', async () => { assert.equal((await game()).possAll, false); });
     await step('hints alone finish the puzzle', async () => {
       let pic = new Set();
@@ -99,7 +103,7 @@ const groups = {
     await step('back gesture steps back inside the app', async () => { await act('playDaily').tap(); await page.locator('#board').waitFor(); await page.goBack(); await page.locator('[data-act=newGame]').first().waitFor(); });
   },
   practice: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await step('practice', async () => { await page.locator('#tabs [data-v=learn]').tap(); await shot('learn'); await page.locator('[data-k=chain]').tap(); await page.locator('#board').waitFor({ timeout: 30000 }); await act('hint').tap(); await act('hintMore').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /chain/i); while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(700); await shot('chain'); await act('hintClose').tap(); await act('leave').tap(); });
+    await step('practice', async () => { await page.locator('#tabs [data-v=learn]').tap(); await shot('learn'); await page.locator('[data-act=practise][data-k=chain]').tap(); await page.locator('#board').waitFor({ timeout: 30000 }); await act('hint').tap(); await act('hintMore').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /chain/i); while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(700); await shot('chain'); await act('hintClose').tap(); await act('leave').tap(); });
   },
   create: async ({ page, ctx, shot, cell, key, act, game, step }) => {
     await step('typing in a puzzle', async () => {
@@ -109,7 +113,7 @@ const groups = {
     await step('shared links open', async () => { await page.goto(`${url}#p=530070000600195000098000060800060003400803001700020006060000280000419005000080079&v=classic`); await page.locator('#board').waitFor(); await act('leave').tap(); });
   },
   settings: async ({ page, ctx, shot, cell, key, act, game, step }) => {
-    await step('variants', async () => { for (const v of ['diagonal', 'hyper']) { await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator('[data-d=medium]').tap(); await page.locator('#board').waitFor(); await page.locator('.cell:not(.given)').first().tap(); await shot(v); await act('leave').tap(); } });
+    await step('variants', async () => { for (const v of ['diagonal', 'hyper']) { await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator('[data-act=newGame][data-d=medium]').tap(); await page.locator('#board').waitFor(); await page.locator('.cell:not(.given)').first().tap(); await shot(v); await act('leave').tap(); } });
     await step('settings and themes', async () => { await act('settings').tap(); await shot('settings'); for (const t of ['paper', 'night', 'black']) { await page.locator(`[data-k=theme][data-v=${t}]`).tap(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), t); } await page.locator('[data-k=theme][data-v=night]').tap(); await page.locator('[data-k=pad][data-v=grid]').tap(); await page.locator('[data-k=errors][data-v=rules]').tap(); await act('closeSheet').tap(); await shot('home-night'); await page.locator('.continue').tap(); await act('poss').tap(); await page.locator('.cell:not(.given)').nth(5).tap(); await shot('night-grid'); });
   },
   install: async ({ page, act, shot, step }) => {
@@ -118,24 +122,24 @@ const groups = {
   share: async ({ page, act, cell, key, game, shot, step }) => {
     await step('a finished daily shares as emoji', async () => {
       await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; });
-      await page.locator('[data-act=playDaily]').tap(); await page.locator('#board').waitFor();
+      await page.locator('[data-act=playDaily][data-d=medium]').tap(); await page.locator('#board').waitFor();
       const g = await game(), e = empties(g);
       await cell(e[0]).tap(); await key((+g.solution[e[0]] % 9) + 1).tap(); // slip in the first cell's box
-      await act('hint').tap(); await act('hintApply').tap();
+      await cell(e[1]).tap(); await act('hint').tap(); await act('hintApply').tap();
       for (const i of e) { if (await page.locator('.result').count()) break; await cell(i).click(); await page.keyboard.press(g.solution[i]); }
       await page.locator('.result').waitFor(); await page.waitForTimeout(400); await shot('share');
       await act('shareResult').tap();
       const { text } = await page.evaluate(() => window.shared); console.log(text.replace(/^/gm, '     | '));
       const rows = text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)); assert.equal(rows.length, 3);
-      assert.equal([...rows.join('')].filter((c) => c === '🟥').length, 1); assert.match(text, /❌ 1 {2}💡 1/); assert.match(text, /#daily$/); assert.ok(!text.includes(g.given));
-      await act('quitTo').tap(); await act('shareDaily').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
+      assert.equal([...rows.join('')].filter((c) => c === '🟥').length, 1); assert.match(text, /❌ 1 {2}💡 1/); assert.match(text, /#daily=\d{4}-\d\d-\d\d\.medium$/); assert.ok(!text.includes(g.given));
+      await act('moreDaily').tap(); await act('shareDay').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
     });
   },
   hints: async ({ page, act, shot, step }) => {
     // The hint from the screenshot: the 27 December daily opens with a hidden single.
     await page.clock.setFixedTime(new Date('2026-12-27T12:00:00')); await page.reload();
     await step('a hint plays itself through', async () => {
-      await page.locator('[data-act=playDaily]').tap(); await page.locator('#board').waitFor(); await act('hint').tap(); await act('hintMore').tap();
+      await page.locator('[data-act=playDaily][data-d=evil]').tap(); await page.locator('#board').waitFor(); await act('hint').tap(); await act('hintMore').tap();
       assert.match(await page.locator('.player').textContent(), /Step 1 of 5/); await page.locator('.player', { hasText: 'Step 2 of 5' }).waitFor(); await page.waitForTimeout(800); await shot('anim2');
       await page.locator('.player', { hasText: 'Step 5 of 5' }).waitFor({ timeout: 15000 }); await page.waitForTimeout(700); await shot('anim5');
       assert.equal(await page.locator('.cell.src').count(), 3); assert.equal(await page.locator('.cell.blocked').count(), 6);
@@ -149,8 +153,127 @@ const groups = {
       while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(700); await shot(`e-${k}`); await act('hintClose').tap(); await act('leave').tap();
     });
   },
+  dailies: async ({ page, act, at, game, fill, shot, step }) => {
+    const today = await page.evaluate(() => new Date().toLocaleDateString('en-CA')), back = (n) => page.evaluate((k) => { const d = new Date(); d.setDate(d.getDate() - k); return d.toLocaleDateString('en-CA'); }, n);
+    const [y1, y2] = [await back(1), await back(2)];
+    await step('results from the old single daily carry over', async () => {
+      await page.evaluate(([a, b]) => { localStorage['9x9:daily'] = JSON.stringify({ [a]: { t: 300, on: true, m: 0, h: 0, marks: Array(9).fill(0) }, [b]: { t: 200, on: true, m: 1, h: 0 } }); }, [y1, y2]); await page.reload();
+      assert.match(await page.locator('.flame').textContent(), /2 days/); await page.locator('#tabs [data-v=daily]').tap(); assert.deepEqual(await page.locator('.figures dd').allTextContents(), ['2', '2', '2']);
+    });
+    await step('each difficulty has its own daily, and one keeps the streak', async () => {
+      const seen = new Set();
+      for (const d of ['beginner', 'easy', 'medium']) { await page.locator(`[data-act=playDaily][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); const g = await game(); assert.equal(g.date, today); seen.add(g.given); if (d === 'beginner') { await fill(g); await page.locator('.result').waitFor(); await act('moreDaily').tap(); } else await act('leave').tap(); }
+      assert.equal(seen.size, 3); assert.equal(await page.locator('.boxes .done').count(), 1); assert.equal(await page.locator('.boxes .open').count(), 2); assert.equal((await page.locator('.figures dd').allTextContents())[0], '3'); await shot('dailies');
+    });
+    await step('other types have dailies too, and missed days stay open', async () => {
+      await page.locator('[data-act=variant][data-v=killer]').tap(); assert.equal(await page.locator('.boxes button').count(), 6); await page.locator('[data-act=variant][data-v=six]').tap(); assert.equal(await page.locator('.boxes button').count(), 3);
+      await page.locator('[data-act=playDaily][data-d=easy]').tap(); await page.locator('#board').waitFor(); await fill(await game()); await page.locator('.result').waitFor(); await act('moreDaily').tap();
+      await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await act('shareDay').tap(); const { text } = await page.evaluate(() => window.shared); console.log(text.replace(/^/gm, '     | ')); assert.match(text, /Beginner \d+:\d\d ✨\nEasy 6×6/);
+      if (y1.slice(0, 7) !== today.slice(0, 7)) await page.locator('[data-act=month][data-n="-1"]').tap();
+      await page.locator(`[data-act=pickDay][data-k="${y1}"]`).tap(); await page.locator('[data-act=playDaily][data-d=beginner]').tap(); await page.locator('#board').waitFor(); assert.equal((await game()).date, y1); await act('leave').tap();
+    });
+    await step('a friend’s daily link opens that puzzle', async () => { await page.goto('about:blank'); await page.goto(`${url}#daily=${y2}.easy.six`); await page.locator('#board').waitFor(); const g = await game(); assert.deepEqual([g.date, g.diff, g.variant], [y2, 'easy', 'six']); await page.goto('about:blank'); await page.goto(`${url}#daily=2099-01-01.easy`); await page.locator('.boxes').waitFor(); await page.goto('about:blank'); await page.goto(`${url}#daily=nonsense`); await page.locator('.boxes').waitFor(); });
+  },
+  killer: async ({ page, act, at, key, game, start, fill, shot, step }) => {
+    const g = await start('easy', 'killer');
+    await step('cages cover the board and the header explains the selected one', async () => { assert.equal(await page.locator('.lines .cage').count(), g.cages.length); assert.equal(await page.locator('.sum').count(), g.cages.length); const c = g.cages.find((x) => x.cells.every((i) => g.given[i] === '0')) || g.cages[0]; await at(c.cells[0]).tap(); assert.match(await page.locator('#sub').textContent(), new RegExp(`^Cage of ${c.sum}`)); assert.equal(await page.locator('.cage.hot').count(), 1); });
+    await step('repeats in a cage and wrong totals are flagged', async () => {
+      await page.evaluate(() => { localStorage['9x9:settings'] = JSON.stringify({ errors: 'rules' }); }); await page.reload(); await page.locator('.continue').tap();
+      const sol = [...g.solution].map(Number), two = g.cages.find((c) => c.cells.length === 2 && c.cells.every((i) => g.given[i] === '0')); assert.ok(two);
+      const see = (a, b) => (a % 9 === b % 9) || ((a / 9 | 0) === (b / 9 | 0)) || ((a % 9 / 3 | 0) === (b % 9 / 3 | 0) && (a / 27 | 0) === (b / 27 | 0));
+      const [a, b] = two.cells, free = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((d) => d !== sol[b] && d !== sol[a] && ![...g.given].some((x, i) => +x === d && see(i, b))); assert.ok(free);
+      await at(a).tap(); await key(sol[a]).tap(); await at(b).tap(); await key(free).tap(); assert.match(await at(b).getAttribute('class'), /bad/); await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /Why not/); await act('hintApply').tap();
+    });
+    await step('hints work and it can be finished', async () => { for (let k = 0; k < 6; k++) { await act('hint').tap(); await act('hintMore').tap(); while (await act('sceneNext').count()) await act('sceneNext').tap(); await act('hintApply').tap(); } await fill(await game()); await page.locator('.result').waitFor(); assert.ok(await page.evaluate(() => JSON.parse(localStorage['9x9:badges']).killer)); });
+  },
+  six: async ({ page, act, at, key, game, start, fill, shot, step }) => {
+    const g = await start('medium', 'six');
+    await step('6×6 has 36 cells and six keys', async () => { assert.equal(await page.locator('.cell').count(), 36); assert.equal(await page.locator('.key').count(), 6); });
+    await step('fits every screen', async () => { for (const [w, h] of [[320, 568], [390, 664], [844, 390]]) { await page.setViewportSize({ width: w, height: h }); assert.ok(await page.evaluate(() => [...document.querySelectorAll('.cell, .key, .tool')].every((el) => { const r = el.getBoundingClientRect(); return r.left > -1 && r.top > -1 && r.right < innerWidth + 1 && r.bottom < innerHeight + 1; })), `${w}x${h}`); } await page.setViewportSize({ width: 390, height: 664 }); });
+    await step('hint, arrows, 7 ignored, and a finish with a 2×3 result', async () => {
+      await act('hint').tap(); await act('hintMore').tap(); while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(500); await shot('six-hint'); await act('hintApply').tap();
+      const i = empties(g).find((x) => true); await at(32).click(); await page.keyboard.press('ArrowRight'); assert.match(await at(27).getAttribute('class'), /sel/); await at(i).click(); const before = (await game()).values[i]; await page.keyboard.press('7'); assert.equal((await game()).values[i], before);
+      await fill(await game()); await page.locator('.result').waitFor(); assert.equal((await page.locator('.emoji').textContent()).split('\n').length, 3); });
+  },
+  why: async ({ page, act, at, key, game, start, shot, step }) => {
+    const g = await start('hard'), e = empties(g);
+    await step('“Why?” explains a wrong number, for free', async () => {
+      for (const i of [e[0], e[7], e[19]]) for (const d of [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((x) => x !== +g.solution[i]).slice(0, 4)) {
+        await at(i).tap(); await key(d).tap(); assert.match(await act('hint').textContent(), /Why/); await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), new RegExp(`Why not ${d}`));
+        while (await act('sceneNext').count()) await act('sceneNext').tap(); assert.ok((await page.locator('#hintbox p').textContent()).length > 12); if (d > 4) await shot('why'); await act('hintApply').tap(); assert.equal((await game()).values[i], 0);
+      }
+      assert.equal((await game()).hints, 0); assert.match(await act('hint').textContent(), /Hint/);
+    });
+    await step('the first look is free, the rest counts once', async () => {
+      await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /Look here/); assert.equal((await game()).hints, 0); await act('hintClose').tap();
+      await act('hint').tap(); await act('hintName').tap(); assert.equal((await game()).hints, 1); await act('hintMore').tap(); await act('hintClose').tap(); assert.equal((await game()).hints, 1);
+      await act('hint').tap(); assert.equal(await page.locator('.player').count(), 1); assert.equal((await game()).hints, 1); await act('hintClose').tap();
+    });
+  },
+  replay: async ({ page, act, at, game, start, shot, step }) => {
+    await page.clock.install(); await page.reload();
+    const g = await start('medium'), e = empties(g);
+    await step('a finished game plays back and stops where it stalled', async () => {
+      for (let k = 0; k < e.length && !(await page.locator('.result').count()); k++) {
+        await page.clock.runFor(k === 12 ? 50000 : 1500); if (await at(e[k]).locator('b').count()) continue; await at(e[k]).click();
+        if (k === 5) await page.keyboard.press(String((+g.solution[e[k]] % 9) + 1)); await page.keyboard.press(g.solution[e[k]]);
+      }
+      await page.clock.runFor(2000); await page.locator('.result').waitFor(); await act('replay').tap(); await page.clock.runFor(200);
+      assert.equal(await page.locator('.track .slow').count(), 1); await page.clock.runFor(12000); assert.match(await page.locator('#film-say').textContent(), /stuck here for 0:(49|50|51)/);
+      await act('filmShow').tap(); await page.clock.runFor(500); assert.ok(await page.locator('#hintbox').isVisible()); await act('hintClose').tap(); await act('filmPlay').tap(); for (let k = 0; k < 60; k++) await page.clock.runFor(500);
+      assert.match(await page.locator('#film-say').textContent(), /Finished/); assert.equal(await page.locator('.cell b').count(), 81);
+      const b = await page.locator('#track').boundingBox(); await page.mouse.click(b.x + b.width * 0.1, b.y + b.height / 2); assert.ok(await page.locator('.cell b').count() < 81); await page.keyboard.press('ArrowRight'); await act('leave').tap();
+    });
+    await step('and again later from Stats', async () => { await page.locator('#tabs [data-v=stats]').tap(); await act('replay').tap(); await page.locator('#film').waitFor(); await act('leave').tap(); assert.ok(await page.locator('.recent').isVisible()); });
+  },
+  challenge: async ({ page, act, at, game, start, fill, shot, step }) => {
+    const mock = () => page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; });
+    for (const [v, d] of [['classic', 'easy'], ['killer', 'medium'], ['six', 'easy']]) await step(`challenge a friend: ${v}`, async () => {
+      if (v !== 'classic') await page.locator('#tabs [data-v=home]').tap(); await mock();
+      const mine = await start(d, v); await fill(mine); await page.locator('.result').waitFor(); await act('shareResult').tap(); const { text } = await page.evaluate(() => window.shared), link = text.match(/http\S+$/)[0]; assert.match(text, /Can you beat that\?/); assert.match(link, /&c=\d+\.0$/);
+      await page.goto('about:blank'); await page.goto(link); await page.locator('#sheet h2').waitFor(); assert.match(await page.locator('#sheet h2').textContent(), /Can you beat \d+:\d\d\?/); await page.waitForTimeout(300); await shot(`challenge-${v}`); assert.equal(await page.locator('#board').count(), 0);
+      await page.locator('#yes').tap(); const g = await game(); assert.equal(g.given, mine.given); assert.equal(g.solution, mine.solution); assert.equal(g.kind, 'challenge'); assert.match(await page.locator('#sub').textContent(), /Beat/);
+      await mock(); await fill(g); await page.locator('.result').waitFor(); assert.match(await page.locator('.result').textContent(), /beat|heat|stands/i); await act('shareResult').tap(); assert.match((await page.evaluate(() => window.shared)).text, /beat|heat|win/i); await act('quit').tap();
+    });
+    await step('broken links are turned away', async () => { for (const h of ['p=123&v=classic', `p=${'0'.repeat(81)}&v=killer&k=rubbish`, `p=${'9'.repeat(36)}&v=six`, `p=${'1'.repeat(81)}&v=classic&c=50.0`]) { await page.goto('about:blank'); await page.goto(`${url}#${h}`); await page.locator('#toast.on').waitFor(); assert.equal(await page.locator('#board').count(), 0); } });
+  },
+  coach: async ({ page, act, at, key, game, start, fill, shot, step }) => {
+    await step('the coach suggests what keeps needing hints', async () => {
+      const g = await start('beginner'); for (let k = 0; k < 6; k++) { await act('hint').tap(); await act('hintMore').tap(); await act('hintApply').tap(); }
+      await fill(await game()); await page.locator('.result').waitFor(); await page.waitForTimeout(400); await shot('coach-result'); await act('quit').tap(); await page.locator('#tabs [data-v=learn]').tap(); assert.ok(await page.locator('.coach .tech').count()); await shot('coach'); });
+    await step('finding it unaided in practice is noticed', async () => {
+      const before = await page.evaluate(() => JSON.parse(localStorage['9x9:coach'])); await page.locator('[data-act=practise][data-k=pointing]').tap(); await page.locator('#board').waitFor(); const g = await game(), { i, d } = g.goal.elim[0];
+      assert.equal(await page.locator('#t-notes').getAttribute('aria-pressed'), 'true'); await at(i).tap(); await key(d).tap(); assert.match(await page.locator('#toast').textContent(), /found it yourself/); assert.equal((await page.evaluate(() => JSON.parse(localStorage['9x9:coach']))).pointing.ok, (before.pointing?.ok || 0) + 1); await shot('found'); });
+  },
+  tour: async ({ page, act, at, key, game, shot, step }) => {
+    await step('the guided game waits for each thing to be tried', async () => {
+      await act('tour').tap(); await page.locator('#guide').waitFor(); const n = () => page.locator('#guide .num').textContent();
+      for (const [w, h] of [[844, 390], [667, 375], [320, 568], [390, 664]]) { await page.setViewportSize({ width: w, height: h }); assert.equal(await page.evaluate(() => { const R = [...document.querySelectorAll('.board, .key, .tool, #guide')].map((el) => el.getBoundingClientRect()); return R.some((r) => r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.height < 24) || R.some((a, i) => R.some((b, j) => j > i && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2)) || R[0].width < 180 || [...document.querySelectorAll('.key')].some((k) => k.scrollHeight > k.clientHeight + 1); }), false, `${w}x${h}`); await shot(`tour-${w}`); }
+      assert.equal(await n(), '1 of 7'); await act('tourNext').tap(); await at(40).tap(); await key(3).tap(); assert.equal(await n(), '3 of 7'); await at(70).tap(); await key(8).tap(); assert.equal(await n(), '4 of 7');
+      await act('notes').tap(); await at(0).tap(); await key(9).tap(); assert.equal(await n(), '5 of 7'); await act('notes').tap(); await act('poss').tap(); assert.equal(await n(), '6 of 7'); await act('hint').tap(); await act('hintClose').tap(); assert.equal(await n(), '7 of 7'); await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0);
+      await act('leave').tap(); assert.equal(await page.locator('[data-act=tour]').count(), 0); });
+  },
+  watch: async ({ page, act, shot, step }) => {
+    await step('every technique has a worked example', async () => {
+      await page.locator('#tabs [data-v=learn]').tap(); const keys = await page.locator('.techs [data-act=watch]').evaluateAll((b) => b.map((x) => x.dataset.k)); assert.equal(keys.length, 31);
+      for (const k of keys) { await page.locator(`[data-act=watch][data-k=${k}]`).tap(); let n = 1; while (await act('sceneNext').count()) { await act('sceneNext').tap(); n++; } assert.ok(n > 1, k); if (['uniqueRectangle', 'bug', 'colouring', 'jellyfish'].includes(k)) { await page.waitForTimeout(500); await shot(`w-${k}`); } await act('leave').tap(); } });
+  },
+  scan: async ({ page, act, at, game, shot, step }) => {
+    // A slightly turned, unevenly lit picture of a printed puzzle, drawn here.
+    const P = '530070000600195000098000060800060003400803001700020006060000280000419005000080079';
+    const photo = (turn, blank) => page.evaluate(([p, t, no]) => { const c = document.createElement('canvas'); c.width = 1500; c.height = 2000; const x = c.getContext('2d'); x.fillStyle = '#e9e4d8'; x.fillRect(0, 0, 1500, 2000); x.translate(750, 1000); x.rotate(t); x.fillStyle = x.strokeStyle = '#222'; x.font = '30px Georgia, serif'; for (let y = -900; y < -600; y += 45) x.fillText('Fill the grid so that every row, column and box contains 1 to 9.', -520, y);
+      if (!no) { for (let k = 0; k <= 9; k++) { x.lineWidth = k % 3 ? 2 : 7; x.beginPath(); x.moveTo(-495 + k * 110, -495); x.lineTo(-495 + k * 110, 495); x.moveTo(-495, -495 + k * 110); x.lineTo(495, -495 + k * 110); x.stroke(); } x.font = '74px Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; [...p].forEach((d, i) => +d && x.fillText(d, -440 + (i % 9) * 110, -436 + ((i / 9) | 0) * 110)); }
+      x.setTransform(1, 0, 0, 1, 0, 0); const s = x.createLinearGradient(0, 0, 1500, 2000); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0008'); x.fillStyle = s; x.fillRect(0, 0, 1500, 2000); return c.toDataURL('image/jpeg', 0.8).split(',')[1]; }, [P, turn, blank]);
+    const send = async (b64) => { const [f] = await Promise.all([page.waitForEvent('filechooser'), act('scan').tap()]); await f.setFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') }); };
+    await step('a photo becomes a puzzle to check, then play', async () => { await send(await photo(0.06)); await page.locator('#toast.on').waitFor(); assert.match(await page.locator('#toast').textContent(), /Read 30 numbers/); await shot('scan'); await act('draftPlay').tap(); assert.equal((await game()).given, P); await act('leave').tap(); });
+    await step('sideways works, and no grid gets advice', async () => { await send(await photo(Math.PI / 2 - 0.04)); await page.locator('#toast.on', { hasText: 'Read 30' }).waitFor(); await act('draftPlay').tap(); assert.equal((await game()).given, P); await act('leave').tap(); await send(await photo(0, true)); await page.locator('#sheet h2', { hasText: 'Couldn’t read' }).waitFor(); await page.locator('#sheet [data-act=create]').tap(); assert.equal(await page.locator('#sheet:visible').count(), 0); });
+  },
 };
-const results = await Promise.allSettled(Object.entries(groups).map(([n, fn]) => run(n, fn)));
+const only = process.argv[3]?.split(','); // run some groups: node tests/ui.mjs "" tour,scan
+if (only) for (const n of Object.keys(groups)) if (!only.includes(n)) delete groups[n];
+// Six at a time keeps a small machine responsive.
+const queue = Object.entries(groups), results = [];
+await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) { const [n, fn] = queue.shift(); results.push(...await Promise.allSettled([run(n, fn)])); } }));
 const failed = results.filter((r) => r.status === 'rejected');
 failed.forEach((f) => console.error(f.reason));
 console.log(failed.length ? `${failed.length} group(s) failed` : 'All good.');

@@ -1,7 +1,11 @@
-import { LEVELS, VARIANTS, TECHNIQUES, levelById, topology, candidates, makeState, nextStep, inspect,
-  bit, popcount, digitsOf, rowOf, colOf, boxOf, cellName } from './engine.js';
+import { LEVELS, VARIANTS, TECHNIQUES, levelById, levelsFor, topology, candidates, makeState, nextStep, stepFor, inspect,
+  bit, popcount, digitsOf, rowOf, colOf, cellName, list } from './engine.js';
+import { cageState, comboText, packCages, unpackCages } from './cages.js';
 import { load, save, exportAll, importAll, wipe, DEFAULTS, run, fillPool, takePuzzle } from './store.js';
-import { explain } from './explain.js';
+import { explain, explainWrong } from './explain.js';
+import { asked, found, weakest, boardAt, stuckMoments } from './coach.js';
+import { PUZZLE as FIRST, STOPS } from './tour.js';
+import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -9,17 +13,37 @@ const app = $('#app'), tabs = $('#tabs'), sheetWrap = $('#sheet-wrap'), sheet = 
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 const setPossAll = (on) => { if (!g || view !== 'game' || g.done) return; g.possAll = on; g.poss = true; g.usedPoss = true; saveGame(); paint(); };
 const plural = (n, w, p = `${w}s`) => `${n} ${n === 1 ? w : p}`;
-const variantName = (id) => VARIANTS.find((v) => v.id === id).name;
+const variantOf = (id) => VARIANTS.find((v) => v.id === id), variantName = (id) => variantOf(id).name;
+const techName = (key) => TECHNIQUES.find((t) => t.key === key).name, inText = (key) => techName(key).replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
 const upper = (s) => s[0].toUpperCase() + s.slice(1);
+
+// ------------------------------------------------------------------ dailies
+
+const fromKey = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+// There used to be one daily, whose type and difficulty went by the day of the
+// week. That one keeps its original seed, so past results still match.
+const ONCE = [ // Sunday first
+  ['evil', 'classic'], ['easy', 'classic'], ['medium', 'classic'], ['medium', 'diagonal'],
+  ['hard', 'classic'], ['hard', 'hyper'], ['expert', 'classic'],
+];
+const slot = (variant, diff) => `${variant}:${diff}`;
+const onceSlot = (k) => { const [diff, variant] = ONCE[fromKey(k).getDay()]; return slot(variant, diff); };
+const dailyArgs = (k, variant, diff) => ({ variant, diff, seed: slot(variant, diff) === onceSlot(k) ? `daily-${k}` : `daily-${k}-${variant}-${diff}` });
+/** Results are kept as { date: { 'classic:hard': result } }. Older saves had one result per date. */
+function sortDailies(all) {
+  return Object.fromEntries(Object.entries(all).map(([k, r]) => [k, typeof r?.t === 'number' ? { [onceSlot(k)]: r } : r]));
+}
 
 // ------------------------------------------------------------------- state
 
 let S = { ...DEFAULTS, ...load('settings', {}) };
 let games = load('games', []);
 let records = load('records', []);
-let daily = load('daily', {});
+let daily = sortDailies(load('daily', {}));
 let badges = load('badges', {});
 let prefs = { variant: 'classic', ...load('prefs', {}) };
+let replays = load('replays', []);   // the last few finished games, move by move
+let coach = load('coach', {});
 
 let view = 'home';
 let g = null;                 // game on screen
@@ -31,9 +55,12 @@ let paused = false, busy = false;
 let flagged = new Set();      // cells marked wrong by "Check my answers"
 let draft = null;             // puzzle being typed in
 let month = null;             // calendar month on show
+let day = null;               // day whose puzzles are on show
+let film = null;              // replay being watched
 let statVariant = 'all';
 let installEvent = null;
 
+const zeros = () => new Array(81).fill(0);
 const saveSettings = () => save('settings', S);
 const savePrefs = () => save('prefs', prefs);
 function saveGame() {
@@ -52,22 +79,19 @@ const fmt = (s) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
 };
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const fromKey = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const niceDay = (k) => fromKey(k).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-const DAILY = [ // Sunday first
-  ['evil', 'classic'], ['easy', 'classic'], ['medium', 'classic'], ['medium', 'diagonal'],
-  ['hard', 'classic'], ['hard', 'hyper'], ['expert', 'classic'],
-];
-const dailyKind = (k) => DAILY[fromKey(k).getDay()];
+const resultsOn = (k) => Object.values(daily[k] || {});
+const solvedOn = (k, variant, diff) => daily[k]?.[slot(variant, diff)];
+const openDaily = (k, variant, diff) => games.find((x) => x.kind === 'daily' && x.date === k && x.variant === variant && x.diff === diff);
 
 function streaks() {
-  const on = (d) => daily[dayKey(d)]?.on;
+  const on = (d) => resultsOn(dayKey(d)).some((x) => x.on);
   const d = new Date();
   let now = 0, best = 0, runLen = 0;
   if (!on(d)) d.setDate(d.getDate() - 1);
   while (on(d)) { now++; d.setDate(d.getDate() - 1); }
   let prev = null;
-  for (const k of Object.keys(daily).filter((x) => daily[x].on).sort()) {
+  for (const k of Object.keys(daily).filter((x) => resultsOn(x).some((y) => y.on)).sort()) {
     const t = fromKey(k);
     runLen = prev && Math.round((t - prev) / 864e5) === 1 ? runLen + 1 : 1;
     best = Math.max(best, runLen);
@@ -141,8 +165,8 @@ function confirmSheet(title, body, yes, fn, danger = true) {
 function guard() { try { if (!history.state?.in) history.pushState({ in: 1 }, ''); } catch {} }
 addEventListener('popstate', () => {
   if (sheetOpen()) closeSheet();
-  else if (hint) { hint = null; paint(); }
-  else if (view !== 'home') go('home');
+  else if (hint && view !== 'watch') { hint = null; paint(); }
+  else if (view !== 'home') go(above());
   if (view !== 'home') guard();
 });
 
@@ -161,8 +185,11 @@ darkQuery.addEventListener('change', applyTheme);
 
 // ------------------------------------------------------------------- views
 
+const above = () => (view === 'watch' ? 'learn' : view === 'replay' ? film.from : 'home');
+const onBoard = () => view === 'game' || view === 'replay' || view === 'watch';
 function go(v) {
   if (view === 'game' && v !== 'game') { saveGame(); releaseWake(); hideToast(); }
+  if (film) { clearTimeout(film.timer); if (v !== 'replay') film = null; }
   view = v; hint = null;
   if (v !== 'home') guard();
   render();
@@ -170,113 +197,153 @@ function go(v) {
 }
 function render() {
   document.body.dataset.view = view;
-  const full = view === 'game' || view === 'create';
+  const full = onBoard() || view === 'create';
   tabs.hidden = full;
   if (!full) tabs.innerHTML = [['home', 'Play', 'tabPlay'], ['daily', 'Daily', 'tabDaily'], ['stats', 'Stats', 'tabStats'], ['learn', 'Learn', 'tabLearn']]
     .map(([v, n, i]) => `<button data-act="go" data-v="${v}" ${view === v ? 'aria-current="page"' : ''}>${icon(i)}<span>${n}</span></button>`).join('');
-  ({ home: viewHome, daily: viewDaily, stats: viewStats, learn: viewLearn, game: viewGame, create: viewCreate })[view]();
+  ({ home: viewHome, daily: viewDaily, stats: viewStats, learn: viewLearn, game: viewGame, create: viewCreate, watch: viewWatch, replay: viewReplay })[view]();
 }
 const pageHead = (t) => `<header class="page-head"><h1>${t}</h1><button class="icon-btn" data-act="settings" aria-label="Settings">${icon('gear')}</button></header>`;
 const dots = (n) => `<span class="dots" aria-hidden="true">${Array.from({ length: 9 }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('')}</span>`;
-const filled = (x) => { let e = 0, t = 0; for (let i = 0; i < 81; i++) if (x.given[i] === '0') { t++; if (x.values[i]) e++; } return Math.round((e / t) * 100); };
-const gameTitle = (x) => x.kind === 'custom' ? 'Your puzzle' : x.kind === 'practice' ? 'Practice' : levelById(x.diff).name;
+const filled = (x) => { let e = 0, t = 0; for (const i of topology(x.variant).cells) if (x.given[i] === '0') { t++; if (x.values[i]) e++; } return Math.round((e / t) * 100); };
+const gameTitle = (x) => x.kind === 'custom' ? 'Your puzzle' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? 'First game' : levelById(x.diff).name;
 function mini(x) {
-  let s = '';
-  for (let i = 0; i < 81; i++) if (x.values[i]) s += `<rect x="${colOf(i) * 10 + 1.5}" y="${rowOf(i) * 10 + 1.5}" width="7" height="7" rx="1.500" class="${x.given[i] !== '0' ? 'gv' : 'us'}"/>`;
-  return `<svg class="mini" viewBox="0 0 90 90" aria-hidden="true">${s}<path d="M30 0v90M60 0v90M0 30h90M0 60h90"/></svg>`;
+  const t = topology(x.variant), w = t.n * 10, bh = w / 3;
+  const s = t.cells.filter((i) => x.values[i]).map((i) => `<rect x="${colOf(i) * 10 + 1.5}" y="${rowOf(i) * 10 + 1.5}" width="7" height="7" rx="1.5" class="${x.given[i] !== '0' ? 'gv' : 'us'}"/>`).join('');
+  return `<svg class="mini" viewBox="0 0 ${w} ${w}" aria-hidden="true">${s}<path d="M30 0v${w}${t.n > 6 ? `M60 0v${w}` : ''}M0 ${bh}h${w}M0 ${bh * 2}h${w}"/></svg>`;
+}
+const kinds = (act, now, opts = VARIANTS) => `<div class="seg many" role="group" aria-label="Type of sudoku">${opts.map((v) => `<button data-act="${act}" data-v="${v.id}" aria-pressed="${now === v.id}">${v.name}</button>`).join('')}</div>`;
+/** A box for each difficulty, showing how that day's puzzle went. */
+function dailyBoxes(k, variant) {
+  const levels = levelsFor(variant);
+  return `<div class="boxes ${levels.length % 3 ? '' : 'by3'}">${levels.map((l) => {
+    const r = solvedOn(k, variant, l.id), open = openDaily(k, variant, l.id);
+    return `<button data-act="playDaily" data-k="${k}" data-d="${l.id}" class="${r ? (r.on ? 'done' : 'late') : open ? 'open' : ''}"
+      aria-label="${l.name}, ${r ? `solved in ${fmt(r.t)}` : open ? `${filled(open)}% filled` : 'not started'}">${r ? icon('tick') : dots(LEVELS.indexOf(l) + 1)}<strong>${l.name}</strong><span class="num">${r ? fmt(r.t) : open ? `${filled(open)}%` : 'Play'}</span></button>`;
+  }).join('')}</div>`;
 }
 
 function viewHome() {
-  const cur = games[0], today = dayKey(), [dd, dv] = dailyKind(today), done = daily[today], st = streaks().now;
+  const cur = games[0], today = dayKey(), st = streaks().now, kind = variantOf(prefs.variant);
+  const fresh = !cur && !records.length && !prefs.toured;
   app.innerHTML = pageHead('9×9') + `
+  ${fresh ? `<button class="row card" data-act="tour">${icon('tabLearn')}<span class="grow"><strong>New to sudoku?</strong><span>Learn by playing one. It takes two minutes.</span></span><span class="end">Start</span></button>` : ''}
   ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${mini(cur)}
-    <span class="grow"><strong>Continue</strong><span>${gameTitle(cur)}${cur.variant !== 'classic' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
+    <span class="grow"><strong>Continue</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${gameTitle(cur)}` : gameTitle(cur)}${cur.variant !== 'classic' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
   ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length - 1, 'other game')} in progress</button>` : ''}
-  <button class="row daily-row" data-act="playDaily" data-k="${today}">${icon(st ? 'flame' : 'tabDaily')}
-    <span class="grow"><strong>Today’s puzzle</strong><span>${levelById(dd).name}${dv !== 'classic' ? `, ${variantName(dv)}` : ''}${st ? `. ${plural(st, 'day')} in a row` : ''}</span></span>
-    <span class="end num">${done ? `${icon('tick')}${fmt(done.t)}` : 'Play'}</span></button>
   ${standalone() ? '' : `<button class="text-btn" data-act="install">Install 9×9 to play full screen and offline</button>`}
+  <div class="kinds">${kinds('variant', kind.id)}<p class="hintline">${kind.blurb}</p></div>
+  <h2 class="section">Today’s puzzles ${st ? `<small class="flame">${icon('flame')}${plural(st, 'day')} in a row</small>` : ''}</h2>
+  ${dailyBoxes(today, kind.id)}
   <h2 class="section">New puzzle</h2>
-  <div class="seg" role="group" aria-label="Type of sudoku">${VARIANTS.map((v) => `<button data-act="variant" data-v="${v.id}" aria-pressed="${prefs.variant === v.id}">${v.name}</button>`).join('')}</div>
-  <p class="hintline">${VARIANTS.find((v) => v.id === prefs.variant).blurb}</p>
-  <div class="list">${LEVELS.map((l, k) => { const b = bestTime(l.id, prefs.variant); return `<button class="row" data-act="newGame" data-d="${l.id}">${dots(k + 1)}
-    <span class="grow"><strong>${l.name}</strong><span>${l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
-  <button class="btn wide" data-act="create">Enter a puzzle from paper</button>`;
+  <div class="list">${levelsFor(kind.id).map((l) => { const b = bestTime(l.id, kind.id), k = LEVELS.indexOf(l); return `<button class="row" data-act="newGame" data-d="${l.id}">${dots(k + 1)}
+    <span class="grow"><strong>${l.name}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
+  <h2 class="section">From paper</h2>
+  <div class="duo"><button class="btn" data-act="scan">${icon('camera')}Scan it</button><button class="btn" data-act="create">${icon('notes')}Enter it</button></div>`;
 }
 
 function viewDaily() {
-  const now = new Date();
+  const now = new Date(), today = dayKey();
+  day = day && day <= today ? day : today;
   month ||= new Date(now.getFullYear(), now.getMonth(), 1);
   const y = month.getFullYear(), m = month.getMonth(), lead = (new Date(y, m, 1).getDay() + 6) % 7;
-  const days = new Date(y, m + 1, 0).getDate(), today = dayKey(), s = streaks();
+  const days = new Date(y, m + 1, 0).getDate(), s = streaks();
   let cells = '<i></i>'.repeat(lead);
   for (let d = 1; d <= days; d++) {
-    const k = dayKey(new Date(y, m, d)), r = daily[k], open = games.some((x) => x.kind === 'daily' && x.date === k);
-    cells += `<button data-act="playDaily" data-k="${k}" class="${r ? (r.on ? 'done' : 'late') : ''} ${k === today ? 'today' : ''} ${open ? 'open' : ''}" ${k > today ? 'disabled' : ''}
-      aria-label="${niceDay(k)}${r ? `, solved in ${fmt(r.t)}` : open ? ', in progress' : ''}">${d}</button>`;
+    const k = dayKey(new Date(y, m, d)), rs = resultsOn(k), open = games.some((x) => x.kind === 'daily' && x.date === k);
+    cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''}
+      aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} solved` : open ? ', in progress' : ''}">${d}</button>`;
   }
-  const [dd, dv] = dailyKind(today), nextOff = y === now.getFullYear() && m === now.getMonth();
+  const nextOff = y === now.getFullYear() && m === now.getMonth(), solved = resultsOn(day).length;
   app.innerHTML = pageHead('Daily') + `
-  <div class="today"><p>${niceDay(today)}</p><p class="big">${levelById(dd).name}${dv !== 'classic' ? ` ${variantName(dv)}` : ''}</p>
-    <button class="btn primary wide" data-act="playDaily" data-k="${today}">${daily[today] ? `Solved in ${fmt(daily[today].t)}. Play again` : games.some((x) => x.kind === 'daily' && x.date === today) ? 'Carry on' : 'Play today’s puzzle'}</button>${daily[today] ? '<button class="btn wide" data-act="shareDaily">Share today’s result</button>' : ''}</div>
-  <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies solved</dt><dd>${Object.keys(daily).length}</dd></div></dl>
+  <div class="day-head"><p>${day === today ? 'Today' : 'Looking back at'}</p><h2>${niceDay(day)}</h2></div>
+  ${kinds('variant', prefs.variant)}<div class="gap"></div>${dailyBoxes(day, prefs.variant)}
+  ${solved ? `<button class="btn wide" data-act="shareDay" data-k="${day}">Share ${day === today ? 'today’s' : 'that day’s'} ${solved > 1 ? 'results' : 'result'}</button>` : ''}
+  <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies solved</dt><dd>${Object.keys(daily).reduce((a, k) => a + resultsOn(k).length, 0)}</dd></div></dl>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon-btn flip" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('back')}</button></div>
   <div class="cal"><b>M</b><b>T</b><b>W</b><b>T</b><b>F</b><b>S</b><b>S</b>${cells}</div>
-  <p class="hintline">Everyone gets the same puzzle each day. Mondays are easy and Sundays are Evil. Missed days can still be played, but only same-day finishes count towards a streak.</p>`;
+  <p class="hintline">Everyone gets the same puzzles each day. Solve any one of them on the day to keep your streak going. Tap a date to play one you missed.</p>`;
 }
 
 function viewStats() {
   const rs = records.filter((r) => statVariant === 'all' || r.v === statVariant);
   const total = rs.reduce((a, r) => a + r.t, 0), clean = rs.filter((r) => !r.m && !r.h).length;
   app.innerHTML = pageHead('Stats') + `
-  <div class="seg" role="group" aria-label="Type of sudoku">${[{ id: 'all', name: 'All' }, ...VARIANTS].map((v) => `<button data-act="statVariant" data-v="${v.id}" aria-pressed="${statVariant === v.id}">${v.name}</button>`).join('')}</div>
+  ${kinds('statVariant', statVariant, [{ id: 'all', name: 'All' }, ...VARIANTS])}
   ${rs.length ? `<dl class="figures"><div><dt>Solved</dt><dd>${rs.length}</dd></div><div><dt>No mistakes or hints</dt><dd>${clean}</dd></div><div><dt>Time played</dt><dd>${total >= 3600 ? `${(total / 3600).toFixed(1)}h` : `${Math.round(total / 60)}m`}</dd></div></dl>
-  <table><thead><tr><th>Difficulty</th><th>Solved</th><th>Best</th><th>Average</th></tr></thead><tbody>${LEVELS.map((l) => {
+  <table><thead><tr><th>Difficulty</th><th>Solved</th><th>Best</th><th>Average</th></tr></thead><tbody>${(statVariant === 'all' ? LEVELS : levelsFor(statVariant)).map((l) => {
     const a = rs.filter((r) => r.d === l.id);
     return `<tr class="${a.length ? '' : 'none'}"><td>${l.name}</td><td>${a.length}</td><td>${a.length ? fmt(Math.min(...a.map((r) => r.t))) : '–'}</td><td>${a.length ? fmt(a.reduce((x, r) => x + r.t, 0) / a.length) : '–'}</td></tr>`;
   }).join('')}</tbody></table>
-  <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span></li>`).join('')}</ul>`
+  <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${r.id && replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}</li>`).join('')}</ul>`
     : '<p class="empty">Nothing here yet. Finish a puzzle and your times will show up.</p>'}
   <h2 class="section">Badges <small>${Object.keys(badges).length} of ${BADGES.length}</small></h2>
   <ul class="badges">${BADGES.map((b) => `<li class="${badges[b.id] ? 'got' : ''}">${dots(badges[b.id] ? 9 : 0)}<span><strong>${b.name}</strong><span>${b.how}</span></span></li>`).join('')}</ul>`;
 }
 
+const shown = (key) => (key === 'hiddenSingleBox' ? 'Hidden single in a box' : key === 'hiddenSingle' ? 'Hidden single on a line' : techName(key));
 function viewLearn() {
   const groups = [[1, 'Beginner and Easy'], [2, 'Medium'], [3, 'Hard'], [4, 'Expert'], [5, 'Evil'], [6, 'Nightmare']];
+  const row = ({ key }) => `<div class="tech"><button class="grow" data-act="watch" data-k="${key}"><strong>${shown(key)}${icon('play')}</strong><span>${TIPS[key]}</span></button>
+    ${NO_PRACTICE.includes(key) ? '' : `<button class="btn small" data-act="practise" data-k="${key}" aria-label="Practise ${shown(key)}">Practise</button>`}</div>`;
+  const weak = weakest(coach).filter((w) => !NO_PRACTICE.includes(w.key));
   app.innerHTML = pageHead('Learn') + `
-  <p>Fill the grid so every row, column and 3×3 box holds 1 to 9 once each. Every puzzle here has one answer, and you can reach it by logic alone.</p>
+  ${weak.length ? `<h2 class="section first">Worth practising</h2><p class="hintline">These are the ones you’ve needed hints for. Find one on your own in practice and it counts for less.</p>
+  <div class="techs coach">${weak.map((w) => `<div class="tech"><button class="grow" data-act="watch" data-k="${w.key}"><strong>${shown(w.key)}${icon('play')}</strong><span>${plural(w.n, 'hint')} so far</span></button><button class="btn small primary" data-act="practise" data-k="${w.key}" aria-label="Practise ${shown(w.key)}">Practise</button></div>`).join('')}</div>` : ''}
+  <h2 class="section ${weak.length ? '' : 'first'}">How to play</h2>
+  <p>Fill the grid so every row, column and box holds 1 to 9 once each. Every puzzle here has one answer, and you can reach it by logic alone.</p>
+  <button class="btn wide" data-act="tour">Play the guided first game</button>
   <details><summary>Getting around the board</summary><ul class="tips">
     <li>Tap a cell, then a number. Tap the same number again to clear it.</li>
     <li>Hold a number to lock it, then tap cells to fill them one after another. Tap the number again to let go.</li>
     <li>Drag across cells to select several, then tap a number to note it in all of them.</li>
     <li>Turn on <strong>Possibles</strong> to see what still fits in the cell you select. The game menu can show them in every cell at once, and then Notes mode lets you cross numbers off.</li>
-    <li><strong>Hint</strong> names a technique first. Tap <strong>Show me how</strong> to watch it worked through on the board.</li>
+    <li>The first tap on <strong>Hint</strong> only points to an area, and doesn’t count. <strong>Name it</strong> gives the technique, and <strong>Show me how</strong> plays it on the board.</li>
+    <li>When a number is marked wrong, select it and <strong>Hint</strong> turns into <strong>Why?</strong></li>
     <li>With a keyboard: arrows to move, 1–9 to enter, N for notes, P for possibles, C for colours, H for a hint, Z to undo.</li></ul></details>
+  <details><summary>The other types</summary><ul class="tips">${VARIANTS.slice(1).map((v) => `<li><strong>${v.name}.</strong> ${{ killer: 'Each dotted cage adds up to the small number in its corner, and no number repeats inside it. Select a cell to see what its cage could still be, in the bar at the top.', six: 'A quick one: 1 to 6 in every row, column and box of six.' }[v.id] || v.blurb}</li>`).join('')}</ul></details>
   <h2 class="section">Techniques</h2>
-  <p class="hintline">Practise drops you into a real puzzle at the exact moment that technique is the way forward.</p>
-  ${groups.map(([lv, n]) => `<h3>${n}</h3><div class="techs">${TECHNIQUES.filter((t) => t.level === lv).map((t) => `<div class="tech"><span class="grow"><strong>${t.key === 'hiddenSingleBox' ? 'Hidden single in a box' : t.key === 'hiddenSingle' ? 'Hidden single on a line' : t.name}</strong><span>${TIPS[t.key]}</span></span>
-    ${NO_PRACTICE.includes(t.key) ? '' : `<button class="btn small" data-act="practise" data-k="${t.key}" aria-label="Practise ${t.name}">Practise</button>`}</div>`).join('')}</div>`).join('')}`;
+  <p class="hintline">Tap a name to watch it worked through. Practise drops you into a real puzzle at the exact moment you need it.</p>
+  ${groups.map(([lv, n]) => `<h3>${n}</h3><div class="techs">${TECHNIQUES.filter((t) => t.level === lv && !t.killer).map(row).join('')}</div>`).join('')}
+  <h3>Killer sudoku</h3><div class="techs">${TECHNIQUES.filter((t) => t.killer).map(row).join('')}</div>`;
 }
 
 // ------------------------------------------------------------------- board
 
 let cellEls = [], cellKeys = [], overlay = null;
-function boardHTML(variant) {
-  const topo = topology(variant);
-  const special = new Set(topo.units.filter((u) => u.type === 'window').flatMap((u) => u.cells));
-  const lines = [1, 2, 4, 5, 7, 8].map((k) => `M${k} 0v9M0 ${k}h9`).join(''), thick = [3, 6].map((k) => `M${k} 0v9M0 ${k}h9`).join('');
-  return `<div class="board" id="board" role="grid" aria-label="Sudoku board">${Array.from({ length: 9 }, (_, r) => `<div role="row">${Array.from({ length: 9 }, (_, c) =>
+function boardHTML(variant, cages) {
+  const t = topology(variant, cages), { n } = t, bh = n / 3, every = (f) => Array.from({ length: n - 1 }, (_, k) => f(k + 1)).join('');
+  const special = new Set(t.units.filter((u) => u.type === 'window').flatMap((u) => u.cells));
+  const down = (k) => `M${k} 0v${n}`, across = (k) => `M0 ${k}h${n}`;
+  return `<div class="board" id="board" role="grid" aria-label="Sudoku board" data-v="${variant}" style="--n:${n}">${Array.from({ length: n }, (_, r) => `<div role="row">${Array.from({ length: n }, (_, c) =>
     `<div role="gridcell" class="cell" data-i="${r * 9 + c}" ${special.has(r * 9 + c) ? 'data-win' : ''}></div>`).join('')}</div>`).join('')}
-    <svg class="lines" viewBox="0 0 9 9" aria-hidden="true">${variant === 'diagonal' ? '<path class="diag" d="M0 0L9 9M9 0L0 9"/>' : ''}<path d="${lines}"/><path class="thick" d="${thick}"/><g id="overlay"></g></svg></div>`;
+    <svg class="lines" viewBox="0 0 ${n} ${n}" aria-hidden="true">${variant === 'diagonal' ? '<path class="diag" d="M0 0L9 9M9 0L0 9"/>' : ''}<path d="${every((k) => (k % 3 ? down(k) : '') + (k % bh ? across(k) : ''))}"/><path class="thick" d="${every((k) => (k % 3 ? '' : down(k)) + (k % bh ? '' : across(k)))}"/>
+    ${(cages || []).map((c) => `<path class="cage" d="${cagePath(c)}"/><text class="sum" x="${colOf(c.cells[0]) + 0.06}" y="${rowOf(c.cells[0]) + 0.225}">${c.sum}</text>`).join('')}<g id="overlay"></g></svg></div>`;
+}
+/** The dotted outline just inside a cage, leaving room for its total. */
+function cagePath({ cells, sum }, whole = false) {
+  const e = 0.07, has = (r, c) => c >= 0 && c < 9 && cells.includes(r * 9 + c);
+  return cells.map((i, k) => {
+    const r = rowOf(i), c = colOf(i), first = !k && !whole;
+    // Along each open side, run on into a neighbour and round inside corners.
+    const end = (next, corner) => (next ? (corner ? -e : 0) : e);
+    let d = '';
+    if (!has(r - 1, c)) d += `M${first ? c + 0.12 + 0.13 * String(sum).length : c + end(has(r, c - 1), has(r - 1, c - 1))} ${r + e}H${c + 1 - end(has(r, c + 1), has(r - 1, c + 1))}`;
+    if (!has(r + 1, c)) d += `M${c + end(has(r, c - 1), has(r + 1, c - 1))} ${r + 1 - e}H${c + 1 - end(has(r, c + 1), has(r + 1, c + 1))}`;
+    if (!has(r, c - 1)) d += `M${c + e} ${first ? r + 0.28 : r + end(has(r - 1, c), has(r - 1, c - 1))}V${r + 1 - end(has(r + 1, c), has(r + 1, c - 1))}`;
+    if (!has(r, c + 1)) d += `M${c + 1 - e} ${r + end(has(r - 1, c), has(r - 1, c + 1))}V${r + 1 - end(has(r + 1, c), has(r + 1, c + 1))}`;
+    return d;
+  }).join('');
 }
 function bindBoard() {
-  const b = $('#board');
-  cellEls = [...b.querySelectorAll('.cell')]; cellKeys = []; overlay = $('#overlay');
+  const b = $('#board'), n = b.children[0].children.length;
+  cellEls = []; cellKeys = []; overlay = $('#overlay');
+  for (const el of b.querySelectorAll('.cell')) cellEls[el.dataset.i] = el;
   let dragging = false, last = -1;
   const at = (e) => {
-    const r = b.getBoundingClientRect(), x = Math.floor(((e.clientX - r.left) / r.width) * 9), y = Math.floor(((e.clientY - r.top) / r.height) * 9);
-    return x < 0 || y < 0 || x > 8 || y > 8 ? -1 : y * 9 + x;
+    const r = b.getBoundingClientRect(), x = Math.floor(((e.clientX - r.left) / r.width) * n), y = Math.floor(((e.clientY - r.top) / r.height) * n);
+    return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * 9 + x;
   };
   b.onpointerdown = (e) => {
     if (e.button || !e.isPrimary) return;
@@ -315,23 +382,26 @@ function setCell(i, cls, inner, label) {
 // Possibles show in the selected cell only, unless the player asks for them all.
 const possEverywhere = () => g.poss && (g.possAll ?? g.kind === 'practice');
 const isGiven = (i) => g.given[i] !== '0';
-const topo = () => topology(g.variant);
+const topo = () => topology(g.variant, g.cages);
+/** A full cage that doesn't come to its total. */
+const cageOff = (i, t) => t.cages && t.cageOf[i].cells.every((c) => g.values[c]) && t.cageOf[i].cells.reduce((a, c) => a + g.values[c], 0) !== t.cageOf[i].sum;
 const clashes = (vals, i, t) => vals[i] && t.peers[i].some((p) => vals[p] === vals[i]);
 const isBad = (i) => {
   const v = g.values[i];
   if (!v) return false;
+  if (g.demo) return v !== +g.solution[i];
   if (flagged.has(i)) return true;
   if (S.errors === 'answers') return v !== +g.solution[i];
-  return S.errors === 'rules' && clashes(g.values, i, topo());
+  return S.errors === 'rules' && (clashes(g.values, i, topo()) || cageOff(i, topo()));
 };
 const countOf = (d) => g.values.reduce((n, v) => n + (v === d), 0);
 
 function openGame(p, extra = {}) {
   g = {
     id: `${Date.now()}${Math.floor(Math.random() * 1e4)}`, kind: 'normal', variant: p.variant, diff: p.diff,
-    given: p.given, solution: p.solution, values: [...p.given].map(Number),
-    notes: new Array(81).fill(0), elim: new Array(81).fill(0), colors: new Array(81).fill(0),
-    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, poss: S.possDefault, possAll: S.possAll, usedPoss: S.possDefault, marks: new Array(9).fill(0),
+    given: p.given, solution: p.solution, cages: p.cages, values: [...p.given].map(Number),
+    notes: zeros(), elim: zeros(), colors: zeros(), log: [],
+    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, poss: S.possDefault, possAll: S.possAll, usedPoss: S.possDefault, marks: new Array(topology(p.variant).n).fill(0),
     ...extra,
   };
   enterGame();
@@ -352,25 +422,35 @@ async function loading(msg, job, then) {
   if (p) then(p); else toast('That one didn’t turn up. Please try again.');
 }
 async function newGame(diff, variant = prefs.variant) {
-  await loading('Making a puzzle', () => takePuzzle(variant, diff), (p) => openGame(p));
+  await loading('Making a puzzle', () => takePuzzle(slot(variant, diff), { variant, diff }), (p) => openGame(p));
   topUp();
 }
-const topUp = () => setTimeout(() => fillPool([...new Set(['classic', prefs.variant])], LEVELS.map((l) => l.id)), 1200);
+const poolKey = (k, variant, diff) => `daily:${k}:${slot(variant, diff)}`;
+/** Gets the next puzzles ready while nobody's waiting. */
+const topUp = () => setTimeout(() => {
+  const k = dayKey(), kind = prefs.variant, fresh = (v) => levelsFor(v).map((l) => ({ key: slot(v, l.id), args: { variant: v, diff: l.id } }));
+  fillPool([...fresh(kind), ...levelsFor(kind).filter((l) => !solvedOn(k, kind, l.id) && !openDaily(k, kind, l.id)).map((l) => ({ key: poolKey(k, kind, l.id), args: dailyArgs(k, kind, l.id) })),
+    ...(kind === 'classic' ? [] : fresh('classic'))], (key) => key.startsWith('daily:') && !key.startsWith(`daily:${k}:`));
+}, 1200);
 
-function playDaily(k) {
-  const open = games.find((x) => x.kind === 'daily' && x.date === k);
+let cameFrom = 'home';
+function playDaily(k, variant, diff) {
+  cameFrom = view === 'daily' ? 'daily' : 'home';
+  const open = openDaily(k, variant, diff);
   if (open) { g = open; return enterGame(); }
-  const [diff, variant] = dailyKind(k);
-  loading('Fetching the day’s puzzle', () => run('generate', { diff, variant, seed: `daily-${k}` }), (p) => openGame(p, { kind: 'daily', date: k, replay: !!daily[k] }));
+  loading('Fetching the day’s puzzle', () => takePuzzle(poolKey(k, variant, diff), dailyArgs(k, variant, diff)), (p) => { openGame(p, { kind: 'daily', date: k, replay: !!solvedOn(k, variant, diff) }); topUp(); });
 }
+/** A position to look at rather than play. */
+const demo = (p, extra) => ({ variant: p.variant, diff: p.diff, given: p.given, solution: p.solution, cages: p.cages, values: [...p.given].map(Number), notes: zeros(), elim: zeros(), colors: zeros(), undo: [], redo: [], t: 0, done: true, demo: true, ...extra });
+const backBar = (title, right = '') => `<header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button><div class="title"><strong>${title}</strong><span id="sub"></span></div>${right}</header>`;
 
 function viewGame() {
-  app.innerHTML = `<div class="game" data-pad="${S.pad}">
+  app.innerHTML = `<div class="game" data-pad="${S.pad}" ${g.tour == null ? '' : 'data-guide'}>
   <header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>${gameTitle(g)}</strong><span id="sub"></span></div>
     <button class="clock num" id="clock" data-act="pause" ${S.timer ? '' : 'hidden'}></button>
     <button class="icon-btn" data-act="menu" aria-label="Game menu">${icon('more')}</button></header>
-  <div class="board-wrap">${boardHTML(g.variant)}<button id="cover" data-act="pause" hidden>${icon('play')}<strong>Paused</strong><span>Tap to carry on</span></button></div>
+  <div class="board-wrap">${boardHTML(g.variant, g.cages)}<button id="cover" data-act="pause" hidden>${icon('play')}<strong>Paused</strong><span>Tap to carry on</span></button></div>
   <div class="controls" id="controls"></div></div>`;
   bindBoard();
   controls();
@@ -378,9 +458,9 @@ function viewGame() {
 }
 function controls() {
   const tool = (act, ic, name, extra = '') => `<button class="tool" data-act="${act}" id="t-${act}" ${extra}>${icon(ic)}<span>${name}</span></button>`;
-  $('#controls').innerHTML = `<div class="tools">${tool('undo', 'undo', 'Undo')}${tool('redo', 'redo', 'Redo')}${tool('erase', 'erase', 'Erase')}
+  $('#controls').innerHTML = `<div class="guide" id="guide" hidden></div><div class="tools">${tool('undo', 'undo', 'Undo')}${tool('redo', 'redo', 'Redo')}${tool('erase', 'erase', 'Erase')}
     ${tool('notes', 'notes', 'Notes', 'aria-pressed="false"')}${tool('poss', 'possibles', 'Possibles', 'aria-pressed="false"')}${tool('colour', 'colour', 'Colour', 'aria-pressed="false"')}${tool('hint', 'hint', 'Hint')}</div>
-    <div class="pad" id="pad">${Array.from({ length: 9 }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"></button>`).join('')}</div>
+     <div class="pad" id="pad" style="--n:${topo().n}">${Array.from({ length: topo().n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"></button>`).join('')}</div>
     <div class="hintbox" id="hintbox" hidden></div>`;
   let timer;
   $('#pad').onpointerdown = (e) => {
@@ -395,22 +475,22 @@ let held = false;
 
 function drawScene(step, sc, t) {
   const mid = (c) => [colOf(c) + 0.5, rowOf(c) + 0.5];
-  const beams = sc.beams || [], old = beams.length - sc.fresh;
-  let out = beams.map((b, k) => {
+  const beams = sc.beams || [], old = beams.length - sc.fresh, far = t.n - 0.2;
+  let out = (sc.cages || []).map((c) => `<path class="cage hot" d="${cagePath(c)}"/>`).join('') + beams.map((b, k) => {
     const cls = k >= old ? 'fresh' : '', wait = `style="animation-delay:${Math.max(0, k - old) * 160}ms"`;
     const line = (x1, y1, x2, y2, w = '') => `<path class="beam ${w} ${cls}" ${wait} pathLength="1" d="M${x1} ${y1}L${x2} ${y2}"/>`;
     if (b.unit == null) return line(...mid(b.from), ...mid(b.to), 'ray');
     const u = t.units[b.unit], [x, y] = mid(b.at);
     // Sweep outwards from the number doing the work.
-    if (u.type === 'row') return line(x, y, 0.2, y) + line(x, y, 8.8, y);
-    if (u.type === 'col') return line(x, y, x, 0.2) + line(x, y, x, 8.8);
+    if (u.type === 'row') return line(x, y, 0.2, y) + line(x, y, far, y);
+    if (u.type === 'col') return line(x, y, x, 0.2) + line(x, y, x, far);
     if (u.type === 'diag') { const s = u.cells[0] === 0 ? 1 : -1; return line(x, y, 0.3, s > 0 ? 0.3 : 8.7) + line(x, y, 8.7, s > 0 ? 8.7 : 0.3); }
-    return `<rect class="patch ${cls}" ${wait} x="${colOf(u.cells[0]) + 0.12}" y="${rowOf(u.cells[0]) + 0.12}" width="2.76" height="2.76" rx=".25"/>`;
+    return `<rect class="patch ${cls}" ${wait} x="${colOf(u.cells[0]) + 0.12}" y="${rowOf(u.cells[0]) + 0.12}" width="2.76" height="${u.type === 'box' ? t.n / 3 - 0.24 : 2.76}" rx=".25"/>`;
   }).join('');
   const n = sc.links || 0;
-  if (step.links) step.links.slice(1).forEach(([i, d], k) => {
+  if (step?.links) step.links.slice(1).forEach(([i, d], k) => {
     if (!(k + 1 < n || (sc.pair && n === 2 && k === 2))) return;
-    const [pi, pd] = step.links[k], xy = (c, m) => [colOf(c) + 0.06 + 0.88 * (((m - 1) % 3) + 0.5) / 3, rowOf(c) + 0.06 + 0.88 * (((m - 1) / 3 | 0) + 0.5) / 3];
+    const [pi, pd] = step.links[k], top = t.cages ? 0.27 : 0.06, side = t.cages ? 0.09 : 0.06, tall = t.n / 3, xy = (c, m) => [colOf(c) + side + (1 - 2 * side) * (((m - 1) % 3) + 0.5) / 3, rowOf(c) + top + ((t.cages ? 0.95 : 0.94) - top) * (((m - 1) / 3 | 0) + 0.5) / tall];
     const [x1, y1] = xy(pi, pd), [x2, y2] = xy(i, d), L = Math.hypot(x2 - x1, y2 - y1) || 1, s = Math.min(0.16, L / 3);
     const ux = ((x2 - x1) / L) * s, uy = ((y2 - y1) / L) * s;
     out += `<path class="link ${k % 2 ? 'weak' : ''} ${k === n - 2 ? 'fresh' : ''}" d="M${x1 + ux} ${y1 + uy}L${x2 - ux} ${y2 - uy}"/>`;
@@ -419,37 +499,39 @@ function drawScene(step, sc, t) {
 }
 function paint() {
   if (view === 'create') return paintDraft();
-  if (view !== 'game') return;
-  const t = topo(), one = sel.size === 1 ? cursor : -1;
-  const active = lock || (one >= 0 ? g.values[one] : 0);
-  const all = possEverywhere(), cands = g.poss || hint ? candidates(g.values, t) : null;
-  const step = hint?.stage === 2 ? hint.step : null, sc = step ? hint.scenes[hint.at] : null;
-  const units = new Set(sc ? sc.tint : (hint?.units || []).flatMap((u) => t.units[u].cells));
+  if (!onBoard()) return;
+  if (view === 'game' && g.tour != null) guideOn();
+  const t = topo(), vals = hint?.vals || g.values, one = sel.size === 1 ? cursor : -1;
+  const active = lock || (one >= 0 ? vals[one] : 0);
+  const all = possEverywhere(), cands = g.poss || hint ? candidates(vals, t) : null;
+  const step = hint?.scenes ? hint.step : null, sc = hint?.scenes ? hint.scenes[hint.at] : !hint && g.tour != null ? STOPS[g.tour].scene?.(g.values) : null;
+  const units = new Set(sc ? [...(sc.tint || []), ...(sc.cages || []).flatMap((c) => c.cells)] : hint?.area || []);
   const ghosts = new Map((sc?.ghosts || []).map(([i, d], k) => [i, [d, k]]));
   // In a chain, solid dots are true and hollow ones false.
   const linkAt = {};
   step?.links?.slice(0, sc.links || 0).forEach(([i, d], k) => (linkAt[`${i}:${d}`] = step.key === 'chain' && k % 2 === 0 ? 'koff' : 'k'));
   if (sc?.links === 2 && sc.pair) step.links.slice(2).forEach(([i, d]) => (linkAt[`${i}:${d}`] = 'k'));
 
-  for (let i = 0; i < 81; i++) {
-    const v = g.values[i], cls = [];
+  for (const i of t.cells) {
+    const v = vals[i], cls = [];
     if (isGiven(i)) cls.push('given');
     if (g.colors[i]) cls.push(`c${g.colors[i]}`);
+    if (units.has(i)) cls.push('unit');
+    if (sc?.src?.includes(i)) cls.push('src');
+    if (sc?.blocked?.includes(i)) cls.push('blocked');
     if (hint) {
-      if (units.has(i)) cls.push('unit');
       if (hint.cells?.includes(i) || sc?.focus?.includes(i)) cls.push('focus');
       if (sc?.focus2?.includes(i)) cls.push('focus2');
       if (sc?.struck?.[i] && sc.struck[i] !== true) cls.push('cut');
-      if (sc?.src?.includes(i)) cls.push('src');
-      if (sc?.blocked?.includes(i)) cls.push('blocked');
       if (sc?.now === i) cls.push('now');
-      if (step?.key === 'contradiction' && ghosts.has(i)) cls.push('trial');
+      if ((step?.key === 'contradiction' || hint.why != null) && ghosts.has(i)) cls.push('trial');
     } else {
       if (sel.has(i)) cls.push('sel');
+      else if (sc || view === 'replay') {} // keep to the point
       else if (active && v === active && S.hlSame) cls.push('same');
       else if (one >= 0 && !lock && S.hlPeers && t.sees[one * 81 + i]) cls.push('peer');
     }
-    if (isBad(i) || hint?.bad?.includes(i) || sc?.bad?.includes(i)) cls.push('bad');
+    if ((v === g.values[i] && isBad(i)) || hint?.bad?.includes(i) || sc?.bad?.includes(i)) cls.push('bad');
     let inner = '';
     if (v) inner = `<b>${v}</b>`;
     else if (ghosts.has(i)) inner = `<b class="ghost" style="animation-delay:${ghosts.get(i)[1] * 220}ms">${ghosts.get(i)[0]}</b>`;
@@ -460,17 +542,20 @@ function paint() {
         ? (sc?.struck?.[i] & bit(d) ? 'x' : linkAt[`${i}:${d}`] || (sc?.key?.[i] & bit(d) && !sc.links ? 'k' : ''))
         : d === active && S.hlNotes ? 'k' : peek && g.notes[i] & bit(d) ? 'own' : ''));
     }
-    setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}`);
+    setCell(i, cls.join(' '), inner, `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${isGiven(i) ? ', given' : ''}${isBad(i) ? ', wrong' : ''}${t.cages ? `, cage of ${t.cageOf[i].sum}` : ''}`);
   }
-  overlay.innerHTML = sc ? drawScene(step, sc, t) : '';
+  overlay.innerHTML = sc ? drawScene(step, sc, t) : t.cages && one >= 0 && !hint ? `<path class="cage hot" d="${cagePath(t.cageOf[one])}"/>` : '';
+  if (view === 'replay') paintFilm();
+  if (view !== 'game') { $('#hintbox').hidden = !hint; return hint && paintHint(); }
 
   // Header and controls
   const bits = [];
   if (g.kind === 'daily') bits.push(fromKey(g.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
-  if (g.kind === 'practice') bits.push(TECHNIQUES.find((x) => x.key === g.practice).name);
+  if (g.kind === 'practice') bits.push(techName(g.practice));
+  if (g.beat) bits.push(`Beat ${fmt(g.beat.t)}`);
   if (g.variant !== 'classic') bits.push(variantName(g.variant));
   if (S.errors === 'answers' && (g.mistakes || S.limit)) bits.push(S.limit && !g.noLimit ? `${g.mistakes} of ${S.limit} mistakes` : plural(g.mistakes, 'mistake'));
-  $('#sub').textContent = bits.join(', ');
+  $('#sub').textContent = t.cages && one >= 0 && !hint && cageText(t.cageOf[one]) || bits.join(', ');
   $('#cover').hidden = !paused;
   $('#board').classList.toggle('hide', paused);
   $('#board').classList.toggle('noting', mode === 'notes');
@@ -479,28 +564,42 @@ function paint() {
   const showHint = !!hint;
   $('.tools').hidden = $('#pad').hidden = showHint;
   $('#hintbox').hidden = !showHint;
+  $('#guide').hidden = showHint || g.tour == null;
   if (showHint) return paintHint();
+  const why = whyCell() >= 0, h = $('#t-hint');
+  if (h._why !== why) { h._why = why; h.innerHTML = `${icon(why ? 'why' : 'hint')}<span>${why ? 'Why?' : 'Hint'}</span>`; }
+  for (const b of $('.tools').children) b.classList.toggle('point', g.tour != null && b.dataset.act === STOPS[g.tour].point);
   $('#t-undo').disabled = !g.undo.length || g.done; $('#t-redo').disabled = !g.redo.length || g.done;
   $('#t-notes').setAttribute('aria-pressed', mode === 'notes');
   $('#t-poss').setAttribute('aria-pressed', g.poss);
   $('#t-colour').setAttribute('aria-pressed', mode === 'colour');
   $('#pad').dataset.mode = mode;
   for (const k of $('#pad').children) {
-    const d = +k.dataset.d, left = 9 - countOf(d), colour = mode === 'colour';
-    k.className = `key${colour ? ` c${d}` : ''}${!colour && lock === d ? ' locked' : ''}${!colour && left <= 0 ? ' spent' : ''}`;
-    k.innerHTML = colour ? (d === 9 ? icon('close') : '') : `<b>${d}</b>${S.counts && left > 0 ? `<small>${left}</small>` : ''}`;
-    k.setAttribute('aria-label', colour ? (d === 9 ? 'Remove colour' : `Colour ${d}`) : `${d}, ${Math.max(0, left)} left${lock === d ? ', locked' : ''}`);
+    const d = +k.dataset.d, left = t.n - countOf(d), colour = mode === 'colour', clear = d === t.n;
+    k.className = `key${colour ? clear ? ' clear' : ` c${d}` : ''}${!colour && lock === d ? ' locked' : ''}${!colour && left <= 0 ? ' spent' : ''}`;
+    k.innerHTML = colour ? (clear ? icon('close') : '') : `<b>${d}</b>${S.counts && left > 0 ? `<small>${left}</small>` : ''}`;
+    k.setAttribute('aria-label', colour ? (clear ? 'Remove colour' : `Colour ${d}`) : `${d}, ${Math.max(0, left)} left${lock === d ? ', locked' : ''}`);
   }
+}
+
+/** What the selected cage could still be. */
+function cageText(cage) {
+  const { sum, used, open } = cageState(cage, g.values), ways = comboText(open.length, sum, used);
+  if (!open.length) return '';
+  const have = used ? `${cage.sum}, ${sum} to go` : `${cage.sum}`;
+  return `Cage of ${have}: ${!ways.length ? 'no way to make it' : ways.length > 4 ? `${ways.length} ways from ${open.length} cells` : list(ways, 'or')}`;
 }
 
 // ---- edits, all undoable
 
-function edit(fn) {
+/** Notes each number going in or out: 0 by hand, 1 from a hint, 2 finished automatically. */
+const jot = (i, src) => g.log?.push([Math.round(g.t * 10) / 10, i, g.values[i], src]);
+function edit(fn, src = 0) {
   const before = ['values', 'notes', 'elim', 'colors'].map((k) => g[k].slice());
   fn();
   const diff = [];
   for (let i = 0; i < 81; i++) {
-    if (g.values[i] !== before[0][i]) flagged.delete(i);
+    if (g.values[i] !== before[0][i]) { flagged.delete(i); jot(i, src); }
     if (g.values[i] !== before[0][i] || g.notes[i] !== before[1][i] || g.elim[i] !== before[2][i] || g.colors[i] !== before[3][i]) diff.push([i, ...before.map((b) => b[i])]);
   }
   if (!diff.length) return false;
@@ -513,14 +612,14 @@ function timeTravel(from, to) {
   if (!g[from].length || g.done || busy) return;
   const diff = g[from].pop();
   g[to].push(diff.map(([i]) => [i, g.values[i], g.notes[i], g.elim[i], g.colors[i]]));
-  for (const [i, v, n, e, c] of diff) { g.values[i] = v; g.notes[i] = n; g.elim[i] = e; g.colors[i] = c; flagged.delete(i); }
+  for (const [i, v, n, e, c] of diff) { const was = g.values[i]; g.values[i] = v; if (was !== v) jot(i, 0); g.notes[i] = n; g.elim[i] = e; g.colors[i] = c; flagged.delete(i); }
   if (diff.length < 12) { sel = new Set([diff[0][0]]); cursor = diff[0][0]; }
   buzz(8); saveGame(); paint();
 }
 
 function tapCell(i, add = false) {
   if (view === 'create') { cursor = i; return paintDraft(); }
-  if (hint || paused || busy || g.done) return;
+  if (hint || paused || busy || g.done || view !== 'game') return;
   if (lock && mode !== 'colour') {
     if (g.values[i] && (isGiven(i) || g.values[i] !== lock) && !isBad(i)) { setLock(g.values[i], true); return; }
     cursor = i; sel = new Set([i]);
@@ -536,11 +635,12 @@ function setLock(d, keep = false) {
   paint();
 }
 function pressKey(d) {
+  if (d > (view === 'create' ? topology(draft.variant) : topo()).n) return;
   if (view === 'create') return draftKey(d);
   if (hint || paused || busy || g.done) return;
   if (mode === 'colour') {
     if (!sel.size) return toast('Select some cells first, then pick a colour.');
-    if (edit(() => sel.forEach((i) => (g.colors[i] = d === 9 ? 0 : d)))) { buzz(8); saveGame(); }
+    if (edit(() => sel.forEach((i) => (g.colors[i] = d === topo().n ? 0 : d)))) { buzz(8); saveGame(); }
     return paint();
   }
   if (S.numberFirst || lock || !sel.size) return setLock(d);
@@ -548,8 +648,9 @@ function pressKey(d) {
 }
 /** Remembers which boxes needed a hint (1) or had a mistake (2). */
 function mark(cells, flag) {
-  g.marks ||= new Array(9).fill(0);
-  for (const i of cells) g.marks[boxOf(i)] |= flag;
+  const { n, box } = topo();
+  g.marks ||= new Array(n).fill(0);
+  for (const i of cells) g.marks[box[i]] |= flag;
 }
 function nudge(i) {
   buzz([15, 40, 15]);
@@ -569,6 +670,7 @@ function note(d, cells) {
     if (!live.length) { toast(`${d} is already ruled out there.`); nudge(cells[0]); return paint(); }
     const restore = live.some((i) => g.elim[i] & b);
     edit(() => live.forEach((i) => { g.elim[i] = restore ? g.elim[i] & ~b : g.elim[i] | b; }));
+    if (!restore) live.forEach((i) => goalCheck(i, d));
   } else {
     const add = cells.some((i) => !(g.notes[i] & b));
     edit(() => cells.forEach((i) => { g.notes[i] = add ? g.notes[i] | b : g.notes[i] & ~b; }));
@@ -590,11 +692,21 @@ function setValue(i, d) {
   if (wrong) { g.mistakes++; mark([i], 2); }
   const told = wrong && isBad(i);
   if (told) { buzz([30, 50, 30]); tone([196, 156]); } else { buzz(10); tone([440 + d * 30]); }
-  if (lock && countOf(lock) >= 9 && !told) lock = 0;
+  if (lock && countOf(lock) >= topo().n && !told) lock = 0;
   saveGame(); paint();
   if (told) nudge(i);
   if (wrong && S.errors === 'answers' && S.limit && !g.noLimit && g.mistakes >= S.limit) return limitReached();
+  if (!wrong) goalCheck(i);
   afterMove(i, wrong);
+}
+/** In practice, notices when they've found what they came for. */
+function goalCheck(i, crossed = 0) {
+  const t = g.goal;
+  if (!t || t.met || (t.elim.length ? !crossed || !t.elim.some((e) => e.i === i && e.d === crossed) : crossed)) return;
+  t.met = true;
+  if (!g.helped) { found(coach, g.practice); save('coach', coach); }
+  tone([523, 659, 784]); buzz([20, 40, 20]);
+  toast(g.helped ? 'That’s the one. Try the next without a hint.' : 'That’s it, and you found it yourself.', { label: 'Another', run: () => actions.practise({ k: g.practice }) }, 9000);
 }
 function afterMove(i, wrong) {
   if (g.values.every(Boolean)) {
@@ -622,7 +734,7 @@ async function finish() {
   const left = g.values.map((v, i) => (v ? -1 : i)).filter((i) => i >= 0);
   for (const i of left) {
     if (g !== mine || view !== 'game') { busy = false; return; }
-    edit(() => (g.values[i] = +g.solution[i]));
+    edit(() => (g.values[i] = +g.solution[i]), 2);
     paint();
     if (animated()) await new Promise((r) => setTimeout(r, 70));
   }
@@ -652,8 +764,9 @@ function limitReached() {
 }
 function restart() {
   g.replay ||= g.done;
-  Object.assign(g, { values: g.start ? g.start.slice() : [...g.given].map(Number), notes: new Array(81).fill(0), elim: g.startElim ? g.startElim.slice() : new Array(81).fill(0), colors: new Array(81).fill(0),
-    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, marks: new Array(9).fill(0), usedPoss: g.poss, noLimit: false, offered: false, revealed: false, done: false });
+  if (g.done) g.id = `${g.id}r`; // the finished game keeps its own replay
+  Object.assign(g, { values: g.start ? g.start.slice() : [...g.given].map(Number), notes: zeros(), elim: g.startElim ? g.startElim.slice() : zeros(), colors: zeros(), log: [], asked: null, told: null, helped: false, goal: g.goal && { ...g.goal, met: false },
+    undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, marks: new Array(topo().n).fill(0), usedPoss: g.poss, noLimit: false, offered: false, revealed: false, done: false });
   enterGame();
 }
 function check() {
@@ -668,76 +781,132 @@ function check() {
 // Practice, typed-in, revealed and repeated puzzles stay out of the stats.
 const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || g.kind === 'daily');
 function win() {
-  g.done = true;
+  g.done = true; g.tour = null; hint = null;
   games = games.filter((x) => x.id !== g.id);
   save('games', games);
-  lock = 0; sel = new Set(); cursor = -1; hideToast(); paint();
+  lock = 0; sel = new Set(); cursor = -1; hideToast(); render();
   buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11);
   let note = '', fresh = [];
+  const t = Math.floor(g.t), help = g.hints + g.checks;
+  if (!g.revealed && g.log?.length > 5 && g.kind !== 'practice' && g.kind !== 'tour') {
+    const { id, variant, diff, given, solution, cages, log } = g;
+    replays = [{ id, variant, diff, given, solution, cages, log, t }, ...replays.filter((x) => x.id !== id)].slice(0, 15);
+    save('replays', replays);
+  }
+  if (g.beat) note = t < g.beat.t ? `You beat ${fmt(g.beat.t)} by ${fmt(g.beat.t - t)}.` : t === g.beat.t ? `A dead heat with ${fmt(g.beat.t)}.` : `${fmt(g.beat.t)} still stands. You were ${fmt(t - g.beat.t)} behind.`;
   if (ranked()) {
     const prev = bestTime(g.diff, g.variant);
-    const rec = { d: g.diff, v: g.variant, t: Math.floor(g.t), m: g.mistakes, h: g.hints + g.checks, p: g.usedPoss ? 1 : 0, at: Date.now(), ...(g.kind === 'daily' ? { k: g.date } : {}) };
+    const rec = { id: g.id, d: g.diff, v: g.variant, t, m: g.mistakes, h: help, p: g.usedPoss ? 1 : 0, at: Date.now(), ...(g.kind === 'daily' ? { k: g.date } : {}) };
     records.push(rec);
     records = records.slice(-2000);
     save('records', records);
-    if (g.kind === 'daily' && !daily[g.date]) { daily[g.date] = { t: rec.t, on: g.date === dayKey(), m: rec.m, h: rec.h, marks: g.marks }; save('daily', daily); }
-    note = prev === Infinity ? `Your first ${levelById(g.diff).name}${g.variant !== 'classic' ? ` ${variantName(g.variant)}` : ''}.` : rec.t < prev ? `A new best, ${fmt(prev - rec.t)} quicker than before.` : `Your best is ${fmt(prev)}.`;
-    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.diff), streak: streaks().now,
-      variants: new Set(records.map((r) => r.v)).size, diffs: new Set(records.map((r) => r.d)).size };
+    if (g.kind === 'daily' && !solvedOn(g.date, g.variant, g.diff)) {
+      (daily[g.date] ||= {})[slot(g.variant, g.diff)] = { t, on: g.date === dayKey(), m: rec.m, h: rec.h, marks: g.marks };
+      save('daily', daily);
+    }
+    note = prev === Infinity ? `Your first ${levelById(g.diff).name}${g.variant !== 'classic' ? ` ${variantName(g.variant)}` : ''}.` : t < prev ? `A new best, ${fmt(prev - t)} quicker than before.` : `Your best is ${fmt(prev)}.`;
+    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.diff), streak: streaks().now, small: topo().n < 9,
+      variants: new Set(records.map((x) => x.v)).size, diffs: new Set(records.map((x) => x.d)).size,
+      sweep: g.kind === 'daily' && levelsFor(g.variant).every((l) => solvedOn(g.date, g.variant, l.id)) };
     fresh = BADGES.filter((b) => !badges[b.id] && b.ok(sum));
     fresh.forEach((b) => (badges[b.id] = Date.now()));
     if (fresh.length) save('badges', badges);
   }
-  if (animated()) for (let i = 0; i < 81; i++) pop(i, Math.hypot(rowOf(i) - 4, colOf(i) - 4) * 70);
+  const mid = (topo().n - 1) / 2;
+  if (animated()) for (const i of topo().cells) pop(i, Math.hypot(rowOf(i) - mid, colOf(i) - mid) * 70);
   const mine = g;
   setTimeout(() => { if (g === mine && view === 'game') resultSheet(note, fresh); }, animated() ? 900 : 100);
 }
 function resultSheet(note, fresh) {
+  const { kind } = g, name = levelById(g.diff).name, tip = weakest(coach, 99).find((w) => g.asked?.[w.key] && !NO_PRACTICE.includes(w.key));
+  const btn = (act, text, main, data = '') => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${data}>${text}</button>`;
+  const buttons = kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
+    : kind === 'daily' ? [ranked() ? btn('shareResult', 'Share result', 1) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
+      : g.beat && !g.revealed ? [btn('shareResult', 'Send your time back', 1), btn('again', `New ${name}`)]
+        : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed || kind === 'tour' ? '' : btn('shareResult', 'Challenge a friend')];
   openSheet(`<div class="result"><h2>${g.revealed ? 'Here’s the answer' : 'Solved'}</h2>
     ${g.revealed ? '<p>This one won’t count in your stats.</p>' : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${g.mistakes ? upper(plural(g.mistakes, 'mistake')) : 'No mistakes'}, ${g.hints ? plural(g.hints, 'hint') : 'no hints'}.</p>`}
-    ${g.kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
+    ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
     ${ranked() && g.marks ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟨 needed help, 🟥 had a mistake</p>` : ''}
     ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
-    <div class="stack">${g.kind === 'practice' ? `<button class="btn primary" data-act="practise" data-k="${g.practice}">Practise another</button>` : g.kind === 'daily' ? `${ranked() ? '<button class="btn primary" data-act="shareResult">Share result</button>' : ''}<button class="btn" data-act="quitTo" data-v="daily">See the calendar</button>`
-      : `<button class="btn primary" data-act="again">${g.kind === 'custom' ? 'New' : 'Another'} ${levelById(g.diff).name}</button>`}
-    ${ranked() && g.kind !== 'daily' ? '<button class="btn" data-act="shareResult">Share result</button>' : ''}<button class="btn" data-act="quit">Done</button></div></div>`);
+    ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
+    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}"`) : ''}${btn('quit', 'Done')}</div></div></div>`);
 }
 
 // ---- hints
 
+/** The selected number, if it's marked wrong and really is. */
+function whyCell() {
+  if (sel.size !== 1 || g.done) return -1;
+  const v = g.values[cursor];
+  return v && !isGiven(cursor) && v !== +g.solution[cursor] && isBad(cursor) ? cursor : -1;
+}
+/** Shows what goes wrong with a number, on a board with only right answers. */
+function openWhy(i) {
+  const d = g.values[i], vals = g.values.map((v, k) => (v === +g.solution[k] ? v : 0)), t = topo();
+  const scenes = explainWrong(i, d, vals, g.elim.map((m, k) => m & ~bit(+g.solution[k])), t);
+  vals[i] = d; lock = 0;
+  hint = { stage: 2, why: i, vals, bad: [i], scenes, at: 0, auto: animated(), title: `Why not ${d}?`, act: 'Clear it', run: () => edit(() => (g.values[i] = 0)) };
+  guard(); paint();
+}
+/** Where to look, without saying what for. */
+function nudgeTo(step, t) {
+  const at = step.place?.i ?? step.elim[0].i, u = t.units[step.units[0]];
+  const spot = step.cage ? { name: 'this cage', cells: step.cage.cells } : step.place && u?.cells.includes(at) ? u : t.units[2 * t.n + t.box[at]];
+  return { area: spot.cells, title: 'Look here', text: step.place ? `There’s ${step.level === 1 ? 'an easy one' : 'a number to find'} in ${spot.name}.` : `Nothing can go in just yet, but there’s something to cross off around ${spot.name}.` };
+}
 function openHint() {
   if (paused || busy || g.done) return;
-  sel = new Set(); cursor = -1; lock = 0; hideToast();
-  const t = topo(), bad = g.values.map((v, i) => (v && v !== +g.solution[i] ? i : -1)).filter((i) => i >= 0);
+  hideToast();
+  if (whyCell() >= 0) return openWhy(cursor);
+  sel = new Set(); cursor = -1; lock = 0;
+  const t = topo(), bad = t.cells.filter((i) => g.values[i] && g.values[i] !== +g.solution[i]);
+  const slips = t.cells.filter((i) => !g.values[i] && g.elim[i] & bit(+g.solution[i])), fix = () => slips.forEach((i) => (g.elim[i] &= ~bit(+g.solution[i])));
+  const charge = (cells) => { g.hints++; mark(cells, 1); };
   if (bad.length) {
     hint = { stage: 1, bad, title: bad.length === 1 ? 'Something’s wrong' : 'Some of these are wrong', text: `${bad.map(cellName).join(', ')} ${bad.length === 1 ? 'doesn’t' : 'don’t'} match the answer. Clear ${bad.length === 1 ? 'it' : 'them'} before going further.`,
       act: 'Clear', run: () => edit(() => bad.forEach((i) => (g.values[i] = 0))) };
+    charge(bad);
+  } else if (slips.length && possEverywhere()) {
+    hint = { stage: 1, cells: slips, title: 'You’ve crossed off too much', text: `A number that belongs in ${slips.map(cellName).join(', ')} has been ruled out.`, act: 'Put it back', run: () => edit(fix) };
+    charge(slips);
   } else {
-    const slips = g.values.map((v, i) => (!v && g.elim[i] & bit(+g.solution[i]) ? i : -1)).filter((i) => i >= 0);
-    const fix = () => slips.forEach((i) => (g.elim[i] &= ~bit(+g.solution[i])));
-    if (slips.length && possEverywhere()) {
-      hint = { stage: 1, cells: slips, title: 'You’ve crossed off too much', text: `A number that belongs in ${slips.map(cellName).join(', ')} has been ruled out.`, act: 'Put it back', run: () => edit(fix) };
+    fix();
+    const step = nextStep(makeState(g.values, t, g.elim), t);
+    if (step) {
+      hint = { stage: 0, step, sig: JSON.stringify([step.key, step.place, step.elim]), ...nudgeTo(step, t) };
+      // Asked again about the same move: carry on from where they got to.
+      if (g.told?.sig === hint.sig) (g.told.stage === 2 ? showSteps : nameIt)();
     } else {
-      fix();
-      const step = nextStep(makeState(g.values, t, g.elim), t);
-      if (step) {
-        const units = step.units.length ? step.units : step.key === 'nakedSingle' ? [18 + boxOf(step.place.i)] : [];
-        hint = { stage: 1, step, units: units.slice(0, step.level === 1 ? 1 : 4), title: step.name, text: TIPS[step.key] };
-      } else {
-        const i = g.values.findIndex((v) => !v), d = +g.solution[i];
-        hint = { stage: 2, units: [], step: { place: { i, d }, elim: [], cells: [i], digits: [], text: () => `No named technique helps here. ${cellName(i)} is ${d}.` }, title: 'Just the answer' };
-      }
+      const i = g.values.findIndex((v) => !v), d = +g.solution[i];
+      hint = { step: { place: { i, d }, elim: [], cells: [i], digits: [], units: [], text: () => `No named technique helps here. ${cellName(i)} is ${d}.` }, title: 'Just the answer' };
+      charge([i]); showSteps();
     }
   }
-  if (hint.stage === 2) showSteps();
-  g.hints++;
-  const about = hint.step?.place?.i ?? hint.step?.elim[0]?.i;
-  mark(about == null ? hint.bad || hint.cells : [about], 1);
   guard(); saveGame(); paint();
+}
+/** The first look is free. Naming the technique or showing it counts, once per move. */
+function spend(stage) {
+  hint.stage = stage;
+  const { step, sig } = hint;
+  if (!sig) return;
+  if (g.told?.sig === sig) { g.told.stage = Math.max(g.told.stage, stage); return; }
+  g.told = { sig, stage };
+  g.hints++;
+  mark([step.place?.i ?? step.elim[0].i], 1);
+  if (g.kind === 'practice') g.helped = true;
+  else if (g.kind !== 'tour') { asked(coach, step.key); save('coach', coach); (g.asked ||= {})[step.key] = 1; }
+  saveGame();
+}
+function nameIt() {
+  spend(1);
+  const { step } = hint, t = topo(), units = step.units.length ? step.units : step.key === 'nakedSingle' ? [2 * t.n + t.box[step.place.i]] : [];
+  Object.assign(hint, { area: step.cage ? step.cage.cells : units.slice(0, step.level === 1 ? 1 : 4).flatMap((u) => t.units[u].cells), title: step.name, text: TIPS[step.key] });
 }
 /** Plays the explanation scene by scene. Buttons take over from the timer. */
 function showSteps() {
-  hint.stage = 2;
+  spend(2);
+  hint.title = hint.step.name || hint.title;
   hint.at = 0;
   hint.scenes = explain(hint.step, g.values, makeState(g.values, topo(), g.elim).cand, topo());
   hint.auto = animated();
@@ -758,30 +927,121 @@ function moveScene(to) {
   paint();
 }
 function paintHint() {
-  const s = hint.step, two = hint.stage === 2;
+  const s = hint.step, two = !!hint.scenes;
   const box = $('#hintbox'), last = two && hint.at === hint.scenes.length - 1, focused = box.contains(document.activeElement) ? document.activeElement.dataset.act : null;
-  box.innerHTML = `<div class="hint-text"><h2>${hint.title}</h2><p aria-live="polite">${two ? hint.scenes[hint.at].say : hint.text}</p></div>
+  const btn = (act, text, main = true) => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${hint.k ? `data-k="${hint.k}"` : ''}>${text}</button>`;
+  box.innerHTML = `<div class="hint-text">${view === 'watch' ? '' : `<div class="hint-head"><h2>${hint.title}</h2><button class="icon-btn" data-act="hintClose" aria-label="Close">${icon('close')}</button></div>`}<p aria-live="polite">${two ? hint.scenes[hint.at].say : hint.text}</p></div>
     ${two && hint.scenes.length > 1 ? `<div class="player"><button class="icon-btn" data-act="sceneBack" aria-label="Previous step" ${hint.at ? '' : 'disabled'}>${icon('back')}</button>
       <span class="num">Step ${hint.at + 1} of ${hint.scenes.length}</span>
       ${last ? `<button class="icon-btn" data-act="sceneReplay" aria-label="Play again">${icon('undo')}</button>` : `<button class="icon-btn flip" data-act="sceneNext" aria-label="Next step">${icon('back')}</button>`}</div>` : ''}
-    <div class="pair"><button class="btn" data-act="hintClose">Close</button>${s && !two ? '<button class="btn primary" data-act="hintMore">Show me how</button>'
-      : `<button class="btn primary" data-act="hintApply">${hint.act || (s.place ? `Place the ${s.place.d}` : `Cross ${s.elim.length === 1 ? 'it' : 'them'} off`)}</button>`}</div>`;
+    ${s && hint.stage === 0 ? `<div class="duo">${btn('hintName', 'Name it', false)}${btn('hintMore', 'Show me how')}</div>` : s && !two ? btn('hintMore', 'Show me how')
+      : btn(hint.go || 'hintApply', hint.act || (s.place ? `Place the ${s.place.d}` : `Cross ${s.elim.length === 1 ? 'it' : 'them'} off`))}`;
   if (focused) (box.querySelector(`[data-act="${focused}"]:not(:disabled)`) || box.querySelector('.player button:not(:disabled)'))?.focus({ preventScroll: true });
   if (two) queueScene();
 }
 function applyHint() {
   const h = hint, s = h.step;
   hint = null;
-  if (h.run) { h.run(); saveGame(); return paint(); }
+  if (h.run) { h.run(); if (h.why != null) { sel = new Set([h.why]); cursor = h.why; } saveGame(); return paint(); }
   edit(() => {
     if (s.place) { g.values[s.place.i] = s.place.d; if (S.tidy) tidyPeers(s.place.i, s.place.d); }
     for (const e of s.elim) { g.elim[e.i] |= bit(e.d); g.notes[e.i] &= ~bit(e.d); }
-  });
+  }, 1);
   buzz(12);
   if (s.place) { sel = new Set([s.place.i]); cursor = s.place.i; }
   saveGame(); paint();
   if (s.place) afterMove(s.place.i, false);
   else if (!g.poss) toast('Crossed off. Turn on Possibles to see it.');
+}
+
+// ---- the guided first game
+
+function guideOn() {
+  while (STOPS[g.tour].done?.(g, { sel, hint })) { g.tour++; saveGame(); }
+  const s = STOPS[g.tour], box = $('#guide');
+  if (box._at === g.tour) return;
+  box._at = g.tour;
+  box.innerHTML = `<p aria-live="polite">${s.say}</p><div class="player"><span class="num">${g.tour + 1} of ${STOPS.length}</span>${s.end ? '<button class="btn small primary" data-act="tourEnd">Got it</button>' : s.done ? '<button class="text-btn" data-act="tourEnd">Skip the tour</button>' : '<button class="btn small primary" data-act="tourNext">Next</button>'}</div>`;
+}
+
+// ---- watching a technique, from the Learn page
+
+function openWatch(key) {
+  const x = EXAMPLES[key], cages = x.cages && unpackCages(x.cages), elim = zeros();
+  x.elim.forEach(([i, m]) => (elim[i] = m));
+  g = demo({ ...x, cages, variant: cages ? 'killer' : 'classic' }, { watch: key, values: [...x.values].map(Number), elim });
+  go('watch');
+}
+function viewWatch() {
+  app.innerHTML = `<div class="game" data-pad="row">${backBar(shown(g.watch))}<div class="board-wrap">${boardHTML(g.variant, g.cages)}</div><div class="controls" id="controls"><div class="hintbox" id="hintbox"></div></div></div>`;
+  bindBoard();
+  $('#sub').textContent = 'A worked example';
+  const t = topo(), st = makeState(g.values, t, g.elim), step = stepFor(st, t, TECHNIQUES.find((x) => x.key === g.watch)), drill = !NO_PRACTICE.includes(g.watch);
+  hint = { stage: 2, step, scenes: explain(step, g.values, st.cand, t), at: 0, auto: animated(), act: drill ? 'Practise this' : 'Back to Learn', go: drill ? 'practise' : 'leave', k: g.watch };
+  sel = new Set(); cursor = -1;
+  paint();
+}
+
+// ---- watching a finished game back
+
+function openReplay(id, from = 'home') {
+  const game = replays.find((x) => x.id === id);
+  if (!game) return;
+  closeSheet();
+  film = { game, from, at: 0, playing: animated(), stops: stuckMoments(game), seen: new Set(), pace: Math.max(130, Math.min(450, 18000 / game.log.length)) };
+  g = demo(game);
+  go('replay');
+}
+function viewReplay() {
+  const { game, stops } = film, pc = (x) => `${Math.min(100, (x / Math.max(1, game.t)) * 100).toFixed(2)}%`;
+  app.innerHTML = `<div class="game" data-pad="row">${backBar(`${levelById(game.diff).name}${game.variant !== 'classic' ? ` ${variantName(game.variant)}` : ''}`, '<span class="clock num" id="film-clock"></span>')}
+  <div class="board-wrap">${boardHTML(g.variant, g.cages)}</div>
+  <div class="controls" id="controls"><div class="film" id="film"><div class="say" id="film-say" aria-live="polite"></div>
+    <div class="track" id="track" role="slider" tabindex="0" aria-label="Point in the game" aria-valuemin="0" aria-valuemax="${game.log.length}"><i class="rail"></i>${stops.map((x) => `<i class="slow" style="left:${pc(x.from)};width:${pc(x.wait)}"></i>`).join('')}<i class="fill"></i><i class="knob"></i></div>
+    <div class="player"><button class="icon-btn" data-act="filmBack" aria-label="Previous move">${icon('back')}</button><button class="icon-btn big" data-act="filmPlay" id="film-play"></button><button class="icon-btn flip" data-act="filmNext" aria-label="Next move">${icon('back')}</button></div>
+    ${stops.length ? `<div class="chips">${stops.map((x) => `<button class="btn small" data-act="filmStop" data-n="${x.at}" aria-label="Stuck at ${fmt(x.from)} for ${fmt(x.wait)}">Stuck ${fmt(x.wait)}</button>`).join('')}</div>` : ''}</div>
+    <div class="hintbox" id="hintbox" hidden></div></div></div>`;
+  bindBoard();
+  $('#sub').textContent = `Solved in ${fmt(game.t)}`;
+  const track = $('#track'), to = (e) => { const b = track.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * game.t; film.playing = false; seek(game.log.filter((l) => l[0] <= x).length); };
+  track.onpointerdown = (e) => { try { track.setPointerCapture(e.pointerId); } catch {} to(e); track.onpointermove = to; };
+  track.onpointerup = track.onpointercancel = () => { track.onpointermove = null; };
+  seek(0);
+}
+function seek(n) {
+  const { game } = film, { log } = game;
+  film.at = n = Math.max(0, Math.min(log.length, n));
+  g.values = boardAt(game, n);
+  g.t = n === log.length ? game.t : n ? log[n - 1][0] : 0;
+  cursor = n ? log[n - 1][1] : -1; sel = new Set(n && n < log.length ? [cursor] : []);
+  // Playing stops at each sticking point, so there's time to look.
+  if (film.playing && film.stops.some((x) => x.at === n) && !film.seen.has(n)) { film.playing = false; film.seen.add(n); }
+  if (n === log.length) film.playing = false;
+  paint(); roll();
+}
+function roll() {
+  const mine = film;
+  clearTimeout(mine.timer);
+  if (mine.playing) mine.timer = setTimeout(() => { if (film !== mine) return; if (document.hidden || hint) roll(); else seek(mine.at + 1); }, mine.pace);
+}
+function paintFilm() {
+  const { game, at, stops, playing } = film, n = game.log.length, stop = stops.find((x) => x.at === at), pc = `${(g.t / Math.max(1, game.t)) * 100}%`;
+  $('#film').hidden = !!hint;
+  $('#film-clock').textContent = fmt(g.t);
+  const [, i, v, src] = game.log[at - 1] || [];
+  $('#film-say').innerHTML = stop ? `<p>You were stuck here for ${fmt(stop.wait)}${stop.hinted ? ', then took a hint' : ''}. The move to find: <strong>${inText(stop.step.key)}</strong>.</p><button class="btn small primary" data-act="filmShow">Show me</button>`
+    : `<p>${!at ? stops.length ? 'The shaded parts of the bar are where you got stuck.' : 'No long pauses in this one.' : at === n ? `Finished in ${fmt(game.t)}.`
+      : !v ? `Cleared ${cellName(i)}.` : `${v} in ${cellName(i)}${src === 1 ? ', from a hint' : src === 2 ? ', filled in for you' : v !== +game.solution[i] ? ', which was wrong' : ''}.`}</p>`;
+  const play = $('#film-play'), again = at === n;
+  if (play._s !== `${playing}${again}`) { play._s = `${playing}${again}`; play.innerHTML = icon(playing ? 'pause' : again ? 'undo' : 'play'); play.setAttribute('aria-label', playing ? 'Pause' : again ? 'Play again' : 'Play'); }
+  $('#track').setAttribute('aria-valuenow', at); $('#track').setAttribute('aria-valuetext', fmt(g.t));
+  $('#track .fill').style.width = $('#track .knob').style.left = pc;
+}
+function showStuck() {
+  const { step, vals } = film.stops.find((x) => x.at === film.at), t = topo();
+  film.playing = false;
+  hint = { stage: 2, step, vals, scenes: explain(step, vals, makeState(vals, t).cand, t), at: 0, auto: animated(), title: step.name, act: 'Back to the replay', go: 'hintClose' };
+  guard(); paint();
 }
 
 // ---- timer, pause, wake lock
@@ -819,29 +1079,78 @@ addEventListener('pagehide', () => view === 'game' && saveGame());
 
 // ------------------------------------------------------- typing in a puzzle
 
-function startDraft() { draft = { variant: prefs.variant, vals: new Array(81).fill(0) }; cursor = 0; go('create'); }
+function startDraft(from = {}) {
+  const variant = from.variant || (prefs.variant === 'killer' ? 'classic' : prefs.variant), vals = from.vals || topology(variant).blank.slice();
+  draft = { variant, vals, unsure: new Set(from.unsure) };
+  cursor = from.unsure?.[0] ?? 0;
+  go('create');
+}
+let picker = null;
+function pickPhoto() {
+  picker = document.createElement('input');
+  picker.type = 'file'; picker.accept = 'image/*';
+  picker.onchange = () => picker.files[0] && readPhoto(picker.files[0]);
+  picker.click();
+}
+/** Reads a printed puzzle. The picture is only ever looked at here, on the device. */
+function readPhoto(file) {
+  loading('Reading the puzzle', async () => {
+    const src = URL.createObjectURL(file), img = new Image();
+    try {
+      img.src = src;
+      await img.decode();
+      const k = Math.min(1, 1300 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.drawImage(img, 0, 0, c.width, c.height);
+      const { data, width, height } = x.getImageData(0, 0, c.width, c.height);
+      return { got: await run('scan', { data, width, height }) };
+    } catch (e) { console.warn(e); return {}; } finally { URL.revokeObjectURL(src); }
+  }, ({ got }) => {
+    const n = got ? got.vals.filter(Boolean).length : 0;
+    if (n < 8) return openSheet(`<h2>Couldn’t read that one</h2><p>It works best with a printed 9×9 puzzle that hasn’t been written on.</p><ul class="tips"><li>Lay the page flat, in even light.</li><li>Fill the picture with the puzzle, with all four edges showing.</li><li>Hold still until it’s in focus.</li></ul><div class="stack"><button class="btn primary" data-act="scan">Try another photo</button><button class="btn" data-act="create">Enter it by hand</button></div>`);
+    startDraft({ variant: 'classic', vals: got.vals, unsure: got.unsure });
+    toast(`Read ${n} numbers. Check them against the page${got.unsure.length ? ', starting with the outlined ones' : ''}.`, null, 6000);
+  });
+}
 function viewCreate() {
   app.innerHTML = `<div class="game" data-pad="row"><header class="bar"><button class="icon-btn" data-act="go" data-v="home" aria-label="Back">${icon('back')}</button>
-    <div class="title"><strong>Enter a puzzle</strong><span id="sub"></span></div><button class="text-btn" data-act="draftPaste">Paste</button><button class="text-btn" data-act="draftClear">Clear</button></header>
+    <div class="title"><strong>Your puzzle</strong><span id="sub"></span></div><button class="icon-btn" data-act="scan" aria-label="Scan from a photo">${icon('camera')}</button><button class="text-btn" data-act="draftPaste">Paste</button><button class="text-btn" data-act="draftClear">Clear</button></header>
   <div class="board-wrap">${boardHTML(draft.variant)}</div>
-  <div class="controls"><div class="seg" role="group" aria-label="Type of sudoku">${VARIANTS.map((v) => `<button data-act="draftVariant" data-v="${v.id}" aria-pressed="${draft.variant === v.id}">${v.name}</button>`).join('')}</div>
-    <div class="pad" id="pad">${Array.from({ length: 9 }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"><b>${k + 1}</b></button>`).join('')}</div>
+  <div class="controls">${kinds('draftVariant', draft.variant, VARIANTS.filter((v) => v.id !== 'killer'))}
+    <div class="pad" id="pad" style="--n:${topology(draft.variant).n}">${Array.from({ length: topology(draft.variant).n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"><b>${k + 1}</b></button>`).join('')}</div>
     <div class="pair"><button class="btn" data-act="erase">Blank, next cell</button><button class="btn primary" data-act="draftPlay">Check and play</button></div></div></div>`;
   bindBoard(); paintDraft();
 }
 function paintDraft() {
   const t = topology(draft.variant);
-  draft.vals.forEach((v, i) => setCell(i, `given ${i === cursor ? 'sel' : ''} ${clashes(draft.vals, i, t) ? 'bad' : ''}`, v ? `<b>${v}</b>` : '', `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}`));
-  $('#sub').textContent = `${plural(draft.vals.filter(Boolean).length, 'number')} in`;
+  for (const i of t.cells) {
+    const v = draft.vals[i];
+    setCell(i, `given ${i === cursor ? 'sel' : ''} ${clashes(draft.vals, i, t) ? 'bad' : ''} ${draft.unsure.has(i) ? 'unsure' : ''}`, v ? `<b>${v}</b>` : '', `Row ${rowOf(i) + 1}, column ${colOf(i) + 1}, ${v || 'empty'}${draft.unsure.has(i) ? ', check this one' : ''}`);
+  }
+  $('#sub').textContent = draft.unsure.size ? `${draft.unsure.size} to check` : `${plural(t.cells.filter((i) => draft.vals[i]).length, 'number')} in`;
 }
-function draftKey(d) { draft.vals[cursor] = d; cursor = (cursor + 1) % 81; buzz(8); paintDraft(); }
-const readGrid = (s) => { const c = s.replace(/[^0-9.*_]/g, '').replace(/[.*_]/g, '0'); return c.length === 81 ? [...c].map(Number) : null; };
-function playCustom(vals, variant) {
-  const r = inspect(vals, variant);
+function draftKey(d) {
+  const { cells } = topology(draft.variant);
+  draft.vals[cursor] = d; draft.unsure.delete(cursor);
+  cursor = cells[(cells.indexOf(cursor) + 1) % cells.length];
+  buzz(8); paintDraft();
+}
+/** Reads digits in reading order, with 0 or a dot for blanks. */
+function readGrid(text, variant = 'classic') {
+  const t = topology(variant), c = String(text || '').replace(/[^0-9.*_]/g, '').replace(/[.*_]/g, '0');
+  if (c.length !== t.cells.length || [...c].some((d) => +d > t.n)) return null;
+  const vals = t.blank.slice();
+  t.cells.forEach((i, k) => (vals[i] = +c[k]));
+  return vals;
+}
+/** Checks a puzzle from outside and hands it over if it's sound. */
+function vet(vals, variant, cages, then) {
+  const r = inspect(vals, variant, cages);
   if (!r.ok) return toast({ few: 'That’s too few numbers for a single answer. Add the rest first.', many: 'This has more than one answer. Check for a missing number.', none: 'This can’t be solved. Check for a wrong number.' }[r.why], null, 5000);
-  openGame({ variant, diff: r.diff, given: vals.join(''), solution: r.solution.join('') }, { kind: 'custom' });
-  toast(`One answer. We’d call it ${levelById(r.diff).name}.`);
+  then({ variant, cages, diff: r.diff, given: vals.join(''), solution: r.solution.join('') });
 }
+const playCustom = (vals, variant, cages) => vet(vals, variant, cages, (p) => { openGame(p, { kind: 'custom' }); toast(`One answer. We’d call it ${levelById(p.diff).name}.`); });
 
 // ------------------------------------------------------------------ sharing
 
@@ -850,25 +1159,59 @@ async function share(text, url = '') {
   if (navigator.share) { try { await navigator.share(url ? { text, url } : { text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(`${text} ${url}`.trim()); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
 }
-const emojiGrid = (marks) => [0, 3, 6].map((r) => marks.slice(r, r + 3).map((m) => (m & 2 ? '🟥' : m & 1 ? '🟨' : '🟩')).join('')).join('\n');
+const emojiGrid = (marks) => (marks.length === 6 ? [0, 2, 4] : [0, 3, 6]).map((r, _, a) => marks.slice(r, r + a[1]).map((m) => (m & 2 ? '🟥' : m & 1 ? '🟨' : '🟩')).join('')).join('\n');
 /** Spoiler-free: one square per 3×3 box, and no numbers from the grid. */
-function resultText({ title, diff, variant, t, m, h, marks, streak = 0 }, url) {
+function resultText({ title, diff, variant, t, m, h, marks, streak = 0, dare = '' }, url) {
   return [title, `${levelById(diff).name}${variant !== 'classic' ? ` ${variantName(variant)}` : ''} in ${fmt(t)}`,
     [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', !m && !h ? '✨ No mistakes, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  '),
-    ...(marks ? ['', emojiGrid(marks), ''] : ['']), url].join('\n');
+    ...(marks ? ['', emojiGrid(marks), ''] : ['']), ...(dare ? [dare] : []), url].join('\n');
 }
-function shareDaily(k) {
-  const r = daily[k], [diff, variant] = dailyKind(k);
-  if (r) share(resultText({ title: `9×9 Daily, ${fromKey(k).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`, diff, variant, t: r.t, m: r.m || 0, h: r.h || 0, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily`));
+const shortDay = (k) => fromKey(k).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const dayTitle = (k) => `9×9 Daily, ${shortDay(k)}`;
+function shareDaily(k, variant, diff) {
+  const r = solvedOn(k, variant, diff);
+  if (r) share(resultText({ title: dayTitle(k), diff, variant, t: r.t, m: r.m || 0, h: r.h || 0, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily=${k}.${diff}${variant === 'classic' ? '' : `.${variant}`}`));
+}
+/** One result shares in full. Several share as a list. */
+function shareDay(k) {
+  const all = VARIANTS.flatMap((v) => levelsFor(v.id).map((l) => ({ v, l, r: solvedOn(k, v.id, l.id) }))).filter((x) => x.r);
+  if (all.length < 2) return all[0] && shareDaily(k, all[0].v.id, all[0].l.id);
+  const st = all.some((x) => x.r.on) ? streaks().now : 0;
+  share([dayTitle(k), ...all.map(({ v, l, r }) => `${l.name}${v.id === 'classic' ? '' : ` ${v.name}`} ${fmt(r.t)} ${[r.m ? `❌ ${r.m}` : '', r.h ? `💡 ${r.h}` : ''].filter(Boolean).join(' ') || '✨'}`), ...(st > 1 ? [`🔥 ${st}`] : []), `${baseURL()}#daily`].join('\n'));
+}
+const puzzleLink = (x, extra = '') => `${baseURL()}#p=${topology(x.variant).cells.map((i) => x.given[i]).join('')}&v=${x.variant}${x.cages ? `&k=${packCages(x.cages)}` : ''}${extra}`;
+function shareResult() {
+  if (g.kind === 'daily') return shareDaily(g.date, g.variant, g.diff);
+  const t = Math.floor(g.t), h = g.hints + g.checks;
+  if (g.beat) return share(`${t < g.beat.t ? `I beat your ${fmt(g.beat.t)}. ${fmt(t)}` : t === g.beat.t ? `Dead heat at ${fmt(t)}` : `You win. ${fmt(t)} to your ${fmt(g.beat.t)}`}${h ? `, with ${plural(h, 'hint')}` : ''}.`, baseURL());
+  share(resultText({ title: '9×9 Sudoku', diff: g.diff, variant: g.variant, t, m: g.mistakes, h, marks: g.kind === 'normal' ? g.marks : null, dare: 'Can you beat that?' }, puzzleLink(g, `&c=${Math.max(1, t)}.${h}`)));
+}
+/** A friend's puzzle, with their time to beat. The clock waits until you're ready. */
+function challenge(p, beat) {
+  const open = games.find((x) => x.beat && x.given === p.given && x.solution === p.solution);
+  if (open) { g = open; return enterGame(); }
+  openSheet(`<h2>Can you beat ${fmt(beat.t)}?</h2><p>A friend solved this ${levelById(p.diff).name}${p.variant === 'classic' ? '' : ` ${variantName(p.variant)}`} in ${fmt(beat.t)}${beat.h ? `, with ${plural(beat.h, 'hint')}` : ' with no hints'}. Your clock starts when you do.</p><div class="stack"><button class="btn primary" id="yes">Start the clock</button><button class="btn" data-act="closeSheet">Not now</button></div>`);
+  $('#yes').onclick = () => { closeSheet(); openGame(p, { kind: 'challenge', beat }); };
 }
 function readHash() {
   const h = location.hash.slice(1);
   if (!h) return;
   try { history.replaceState(null, '', baseURL()); } catch {}
-  if (h === 'daily') return playDaily(dayKey());
+  if (h === 'daily') return go('daily');
   if (h === 'continue') return games[0] && actions.resume({ id: games[0].id });
-  const q = new URLSearchParams(h), p = q.get('p') && readGrid(q.get('p')), v = VARIANTS.some((x) => x.id === q.get('v')) ? q.get('v') : 'classic';
-  if (p) playCustom(p, v); else if (q.has('p')) toast('That puzzle link is incomplete.');
+  const q = new URLSearchParams(h);
+  if (q.has('daily')) {
+    const [k, diff, variant = 'classic'] = q.get('daily').split('.');
+    if (!/^\d{4}-\d\d-\d\d$/.test(k) || dayKey(fromKey(k)) !== k || !levelsFor(variant).some((l) => l.id === diff) || !VARIANTS.some((v) => v.id === variant)) return go('daily');
+    if (k > dayKey()) { go('daily'); return toast('That day hasn’t started here yet.'); }
+    return playDaily(k, variant, diff);
+  }
+  if (!q.has('p')) return;
+  const v = VARIANTS.some((x) => x.id === q.get('v')) ? q.get('v') : 'classic', cages = v === 'killer' ? unpackCages(q.get('k')) : undefined, vals = readGrid(q.get('p'), v);
+  if (!vals || cages === null) return toast('That puzzle link is incomplete.');
+  const [t, hints = 0] = (q.get('c') || '').split('.').map(Number);
+  if (t > 0 && t < 1e5) vet(vals, v, cages, (p) => challenge(p, { t: Math.floor(t), h: Math.min(999, Math.max(0, Math.floor(hints) || 0)) }));
+  else playCustom(vals, v, cages);
 }
 addEventListener('hashchange', readHash);
 
@@ -906,7 +1249,7 @@ let offlineReady = false;
 function settings() {
   const sw = (k, name, note = '') => `<button class="set" role="switch" aria-checked="${!!S[k]}" data-act="toggle" data-k="${k}"><span class="grow">${name}${note ? `<small>${note}</small>` : ''}</span><i class="switch"></i></button>`;
   const pick = (k, name, opts, note = '') => `<div class="set col"><span>${name}${note ? `<small>${note}</small>` : ''}</span><div class="seg" role="group" aria-label="${name}">${opts.map(([v, n]) => `<button data-act="pick" data-k="${k}" data-v="${v}" aria-pressed="${String(S[k]) === String(v)}">${n}</button>`).join('')}</div></div>`;
-  const errNote = { off: 'Nothing is flagged. You find out at the end.', rules: 'Flags a number that repeats in a row, column or box.', answers: 'Flags any wrong number as soon as you enter it.' }[S.errors];
+  const errNote = { off: 'Nothing is flagged. You find out at the end.', rules: 'Flags repeats, and Killer cages that don’t add up.', answers: 'Flags any wrong number as soon as you enter it.' }[S.errors];
   const top = sheet.scrollTop, keep = sheet.dataset.kind === 'settings' && sheetOpen();
   openSheet(sheetHead('Settings') + `
   <h3>Mistakes</h3>${pick('errors', 'Show errors', [['off', 'Off'], ['rules', 'Repeats'], ['answers', 'Any wrong']], errNote)}
@@ -922,7 +1265,7 @@ function settings() {
   <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}
   <button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
   <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
-  <p class="hintline">Games and stats stay on this device. Nothing is sent anywhere.</p>`, () => { delete sheet.dataset.kind; render(); });
+  <p class="hintline">Games, stats and scanned photos stay on this device. Nothing is sent anywhere.</p>`, () => { delete sheet.dataset.kind; render(); });
   sheet.dataset.kind = 'settings';
   if (keep) sheet.scrollTop = top;
 }
@@ -937,12 +1280,32 @@ const actions = {
   resume: (d) => { const x = games.find((y) => y.id === d.id); if (x) { closeSheet(); g = x; enterGame(); } },
   saved: () => openSheet(sheetHead('In progress') + `<div class="list">${games.map((x) => `<div class="saved"><button class="row" data-act="resume" data-id="${x.id}">${mini(x)}<span class="grow"><strong>${gameTitle(x)}</strong><span>${x.variant !== 'classic' ? `${variantName(x.variant)}, ` : ''}${fmt(x.t)}, ${filled(x)}% filled</span></span></button><button class="icon-btn" data-act="discard" data-id="${x.id}" aria-label="Delete ${gameTitle(x)}">${icon('close')}</button></div>`).join('')}</div>`, render),
   discard: (d) => { const old = games; games = games.filter((x) => x.id !== d.id); save('games', games); games.length ? actions.saved() : closeSheet(); toast('Game deleted.', { label: 'Undo', run: () => { games = old; save('games', games); if (sheetOpen()) actions.saved(); else render(); } }); },
-  playDaily: (d) => playDaily(d.k),
+  playDaily: (d) => playDaily(d.k, prefs.variant, d.d),
+  pickDay: (d) => { day = d.k; render(); scrollTo({ top: 0, behavior: animated() ? 'smooth' : 'auto' }); },
+  shareDay: (d) => shareDay(d.k),
+  watch: (d) => openWatch(d.k),
+  replay: (d) => openReplay(d.id, d.from),
   month: (d) => { month = new Date(month.getFullYear(), month.getMonth() + +d.n, 1); render(); },
-  practise: (d) => { closeSheet(); loading('Looking for a good example', () => run('practice', { key: d.k }), (p) => { openGame(p, { kind: 'practice', practice: d.k, values: p.values, elim: p.removed, start: p.values.slice(), startElim: p.removed.slice(), poss: true, possAll: true, usedPoss: true }); toast(`There’s a ${TECHNIQUES.find((t) => t.key === d.k).name.toLowerCase()} on the board. Stuck? Tap Hint.`, null, 5000); }); },
+  practise: (d) => {
+    closeSheet();
+    loading('Looking for a good example', () => run('practice', { key: d.k }), (p) => {
+      openGame(p, { kind: 'practice', practice: d.k, values: p.values, elim: p.removed, start: p.values.slice(), startElim: p.removed.slice(), poss: true, possAll: true, usedPoss: true, log: null });
+      const { place, elim } = nextStep(makeState(g.values, topo(), g.elim), topo());
+      g.goal = { place: !!place, elim: place ? [] : elim };
+      if (!place) mode = 'notes';
+      saveGame(); paint();
+      toast(place ? `Next move: ${inText(d.k)}. Find it and fill it in.` : `Next move: ${inText(d.k)}. Find it, then cross off a number it rules out.`, null, 6000);
+    });
+  },
+  tour: () => { closeSheet(); prefs.toured = true; savePrefs(); openGame(FIRST, { kind: 'tour', tour: 0, poss: false, possAll: false, usedPoss: false }); },
+  tourNext: () => { g.tour++; saveGame(); paint(); },
+  tourEnd: () => { g.tour = null; saveGame(); render(); },
+  filmBack: () => { film.playing = false; seek(film.at - 1); }, filmNext: () => { film.playing = false; seek(film.at + 1); },
+  filmPlay: () => { film.playing = !film.playing; if (film.playing) { film.seen.add(film.at); if (film.at === film.game.log.length) { film.seen.clear(); return seek(0); } } paintFilm(); roll(); },
+  filmStop: (d) => { film.playing = false; seek(+d.n); }, filmShow: showStuck,
   // game
-  leave: () => go(g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? 'daily' : 'home'),
-  quit: () => { closeSheet(); actions.leave(); }, quitTo: (d) => { closeSheet(); go(d.v); },
+  leave: () => go(view !== 'game' ? above() : g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? cameFrom : 'home'),
+  quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.variant = g.variant; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.diff, g.variant); },
   pause: togglePause, erase,
   undo: () => timeTravel('undo', 'redo'), redo: () => timeTravel('redo', 'undo'),
@@ -959,7 +1322,7 @@ const actions = {
   },
   possAll: () => { closeSheet(); setPossAll(!possEverywhere()); },
   key: (d) => { if (held) { held = false; return; } pressKey(+d.d); },
-  hint: openHint, hintMore: () => { showSteps(); paint(); },
+  hint: openHint, hintName: () => { nameIt(); paint(); }, hintMore: () => { showSteps(); paint(); },
   sceneBack: () => moveScene(hint.at - 1), sceneNext: () => moveScene(hint.at + 1), sceneReplay: () => { hint.at = 0; hint.auto = animated(); paint(); }, hintClose: () => { hint = null; paint(); }, hintApply: applyHint,
   menu: () => openSheet(sheetHead(gameTitle(g)) + `<div class="menu">
     ${g.done ? '' : `<button data-act="possAll">${possEverywhere() ? 'Show possibles in the selected cell only' : 'Show possibles in every cell'}</button>` + '<button data-act="doCheck">Check my answers</button><button data-act="fillNotes">Write in all the notes</button><button data-act="clearNotes">Clear all notes</button><button data-act="clearColours">Clear colours</button>'}
@@ -968,18 +1331,16 @@ const actions = {
   fillNotes: () => { closeSheet(); const c = candidates(g.values, topo()); edit(() => g.values.forEach((v, i) => { if (!v) g.notes[i] = c[i] & ~g.elim[i]; })); g.poss = false; g.usedPoss = true; saveGame(); paint(); },
   clearNotes: () => { closeSheet(); edit(() => { g.notes.fill(0); g.elim.fill(0); }); saveGame(); paint(); },
   clearColours: () => { closeSheet(); edit(() => g.colors.fill(0)); saveGame(); paint(); },
-  sharePuzzle: () => { closeSheet(); share('Try this sudoku.', `${baseURL()}#p=${g.given}&v=${g.variant}`); },
-  shareResult: () => (g.kind === 'daily' ? shareDaily(g.date)
-    : share(resultText({ title: '9×9 Sudoku', diff: g.diff, variant: g.variant, t: g.t, m: g.mistakes, h: g.hints + g.checks, marks: g.marks }, `${baseURL()}#p=${g.given}&v=${g.variant}`))),
-  shareDaily: () => shareDaily(dayKey()),
+  sharePuzzle: () => { closeSheet(); share('Try this sudoku.', puzzleLink(g)); },
+  shareResult,
   askRestart: () => confirmSheet('Start again?', 'Everything you’ve filled in will go, and the timer resets.', 'Start again', restart),
   doRestart: () => { closeSheet(); restart(); },
-  askReveal: () => confirmSheet('Show the answer?', 'This ends the game, and it won’t count in your stats.', 'Show it', () => { g.revealed = true; g.values = [...g.solution].map(Number); hint = null; paused = false; win(); }),
+  askReveal: () => confirmSheet('Show the answer?', 'This ends the game, and it won’t count in your stats.', 'Show it', () => { g.revealed = true; g.values = [...g.solution].map(Number); paused = false; win(); }),
   // create
-  create: startDraft,
-  draftVariant: (d) => { draft.variant = d.v; render(); },
-  draftClear: () => { draft.vals.fill(0); cursor = 0; paintDraft(); },
-  draftPaste: async () => { try { const v = readGrid(await navigator.clipboard.readText()); if (v) { draft.vals = v; paintDraft(); } else toast('Copy a puzzle as 81 digits, with 0 or a dot for blanks, then tap Paste.', null, 5000); } catch { toast('Your browser won’t let us read the clipboard.'); } },
+  create: () => { closeSheet(); startDraft(); }, scan: () => { closeSheet(); pickPhoto(); },
+  draftVariant: (d) => { if (topology(d.v).n !== topology(draft.variant).n) Object.assign(draft, { vals: topology(d.v).blank.slice(), unsure: new Set() }), cursor = 0; draft.variant = d.v; render(); },
+  draftClear: () => { Object.assign(draft, { vals: topology(draft.variant).blank.slice(), unsure: new Set() }); cursor = 0; paintDraft(); },
+  draftPaste: async () => { try { const v = readGrid(await navigator.clipboard.readText(), draft.variant); if (v) { draft.vals = v; draft.unsure.clear(); paintDraft(); } else toast(`Copy a puzzle as ${topology(draft.variant).cells.length} digits, with 0 or a dot for blanks, then tap Paste.`, null, 5000); } catch { toast('Your browser won’t let us read the clipboard.'); } },
   draftPlay: () => playCustom(draft.vals, draft.variant),
   // settings
   toggle: (d) => { S[d.k] = !S[d.k]; saveSettings(); applyTheme(); if (d.k === 'sound') tone([523, 784]); if (d.k === 'haptics') buzz(20); settings(); $(`[data-k="${d.k}"]`, sheet)?.focus({ preventScroll: true }); },
@@ -1002,13 +1363,18 @@ document.addEventListener('click', (e) => {
 document.addEventListener('contextmenu', (e) => { if (e.target.closest('.game')) e.preventDefault(); });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (sheetOpen()) closeSheet(); else if (hint) { hint = null; paint(); } else if (lock) setLock(lock); return; }
+  if (e.key === 'Escape') { if (sheetOpen()) closeSheet(); else if (view === 'watch') go('learn'); else if (hint) { hint = null; paint(); } else if (lock) setLock(lock); return; }
   if (sheetOpen()) {
     if (e.key !== 'Tab') return;
     const f = [...sheet.querySelectorAll('button:not(:disabled)')], a = document.activeElement;
     if (!f.length) return e.preventDefault();
     if (e.shiftKey && (a === f[0] || a === sheet)) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && a === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    return;
+  }
+  if (view === 'replay' && !hint) {
+    const n = { ArrowLeft: 'filmBack', ArrowRight: 'filmNext' }[e.key];
+    if (n) { e.preventDefault(); actions[n](); }
     return;
   }
   if (view !== 'game' && view !== 'create') return;
@@ -1019,7 +1385,7 @@ document.addEventListener('keydown', (e) => {
   if (move) {
     e.preventDefault();
     if (hint) return;
-    const at = cursor < 0 ? 40 : ((rowOf(cursor) + move[0] + 9) % 9) * 9 + ((colOf(cursor) + move[1] + 9) % 9);
+    const { n } = view === 'create' ? topology(draft.variant) : topo(), at = cursor < 0 ? (n >> 1) * 10 : ((rowOf(cursor) + move[0] + n) % n) * 9 + ((colOf(cursor) + move[1] + n) % n);
     if (view === 'game') { lock = 0; if (e.shiftKey) sel.add(at); else sel = new Set([at]); }
     cursor = at;
     return paint();

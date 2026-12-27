@@ -17,6 +17,8 @@ export const ICONS = {
   tabLearn: '<path d="M12 6.500C10 5 7 4.500 3.500 5v13.500c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500zM12 6.500V20"/>',
   tick: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  why: '<circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.700a2.600 2.600 0 115 .6c-.5 1.300-2.500 1.500-2.500 3.200M12 16.600v.1"/>',
+  camera: '<path d="M4 8.500A1.500 1.500 0 015.500 7H8l1.500-2.500h5L16 7h2.500A1.500 1.500 0 0120 8.500v9a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 014 17.500z"/><circle cx="12" cy="13" r="3.500"/>',
   flame: '<path d="M12 3c.5 3.500 5 5.500 5 10.500a5 5 0 01-10 0c0-2 1-3.500 2-4.500.3 1.500 1 2 1.700 2.200C10.500 8.500 10.500 5.500 12 3z"/>',
 };
 
@@ -46,6 +48,15 @@ export const TIPS = {
   chain: 'If this isn’t true then that is, so this isn’t… When both ends of a chain can’t be false together, anything clashing with both can go.',
   contradiction: 'Assume a number, follow the forced moves, and watch it fall apart. The last resort when nothing named works.',
 };
+Object.assign(TIPS, {
+  cageLast: 'When a cage has one empty cell, take what’s filled in from the total. What’s left is the answer.',
+  rule45: 'Every row, column and box adds up to 45. If the cages inside one cover all but a cell, or stick out by a cell, subtraction gives it away.',
+  cageCombo: 'Few sets of numbers make some totals. Two cells making 3 must be 1 and 2, so nothing else can go there.',
+  rule45Wide: 'The rule of 45 across two or three rows or columns together, which add up to 90 or 135.',
+  innies: 'When the cages inside a row, column or box leave two or three cells over, those cells have a total too.',
+  cageLocked: 'If every way of filling a cage uses a certain number, it can’t appear in any cell that sees all its spots.',
+  rule45Far: 'The rule of 45 again, over up to four rows or columns, when it leaves two or three cells with a known total.',
+});
 export const NO_PRACTICE = ['hiddenQuad', 'jellyfish', 'nakedQuad'];
 
 export const BADGES = [
@@ -53,15 +64,18 @@ export const BADGES = [
   { id: 'ten', name: 'Ten down', how: 'Solve 10 puzzles', ok: (s) => s.n >= 10 },
   { id: 'fifty', name: 'Half century', how: 'Solve 50 puzzles', ok: (s) => s.n >= 50 },
   { id: 'hundred', name: 'Hundred club', how: 'Solve 100 puzzles', ok: (s) => s.n >= 100 },
-  { id: 'clean', name: 'Clean sheet', how: 'Finish Medium or harder with no mistakes or hints', ok: (s) => s.last.clean && s.rank >= 2 },
+  { id: 'clean', name: 'Clean sheet', how: 'Finish Medium or harder with no mistakes or hints', ok: (s) => s.last.clean && !s.small && s.rank >= 2 },
   { id: 'unaided', name: 'Bare hands', how: 'Finish Hard or harder with no hints and possibles off', ok: (s) => !s.last.h && !s.last.p && s.rank >= 3 },
-  { id: 'fast', name: 'Under five', how: 'Finish Easy or harder in under 5 minutes, no hints', ok: (s) => s.last.t < 300 && !s.last.h && s.rank >= 1 },
+  { id: 'fast', name: 'Under five', how: 'Finish Easy or harder in under 5 minutes, no hints', ok: (s) => s.last.t < 300 && !s.last.h && !s.small && s.rank >= 1 },
   { id: 'expert', name: 'Expert eye', how: 'Solve an Expert', ok: (s) => s.rank >= 4 },
   { id: 'evil', name: 'Lesser evil', how: 'Solve an Evil', ok: (s) => s.rank >= 5 },
   { id: 'nightmare', name: 'Wide awake', how: 'Solve a Nightmare', ok: (s) => s.rank >= 6 },
   { id: 'week', name: 'Full week', how: 'Reach a 7-day daily streak', ok: (s) => s.streak >= 7 },
   { id: 'month', name: 'Full month', how: 'Reach a 30-day daily streak', ok: (s) => s.streak >= 30 },
-  { id: 'variants', name: 'All angles', how: 'Solve Classic, Diagonal and Hyper', ok: (s) => s.variants >= 3 },
+  { id: 'variants', name: 'All angles', how: 'Solve three types of sudoku', ok: (s) => s.variants >= 3 },
+  { id: 'killer', name: 'Cage breaker', how: 'Solve a Killer', ok: (s) => s.last.v === 'killer' },
+  { id: 'quick', name: 'Espresso', how: 'Finish a 6×6 in under 2 minutes', ok: (s) => s.small && s.last.t < 120 },
+  { id: 'sweep', name: 'Clean sweep', how: 'Solve all of a day’s puzzles in one type', ok: (s) => s.sweep },
   { id: 'set', name: 'Full set', how: 'Solve every difficulty', ok: (s) => s.diffs >= 7 },
   { id: 'patient', name: 'Long haul', how: 'Finish a puzzle that took over an hour', ok: (s) => s.last.t >= 3600 },
 ];

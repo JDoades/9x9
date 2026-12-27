@@ -11,7 +11,7 @@ export function save(key, value) {
   try { localStorage.setItem(PRE + key, JSON.stringify(value)); return true; }
   catch { memory[key] = value; return false; }
 }
-const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs'];
+const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs', 'replays', 'coach'];
 export const exportAll = () => ({ app: '9x9', v: 1, data: Object.fromEntries(KEYS.map((k) => [k, load(k, null)])) });
 export function importAll(obj) {
   if (obj?.app !== '9x9' || !obj.data || typeof obj.data !== 'object') return false;
@@ -35,8 +35,9 @@ function makeRunner() {
   let worker = null, seq = 0;
   const waiting = new Map();
   const local = async (job, args) => {
-    const m = await import('./engine.js');
     await new Promise((r) => setTimeout(r, 30));
+    if (job === 'scan') return (await import('./scan.js')).scan(args);
+    const m = await import('./engine.js');
     return job === 'practice' ? m.generatePractice(args) : m.generate(args);
   };
   const fail = () => {
@@ -60,22 +61,26 @@ function makeRunner() {
 export const run = makeRunner();
 let background = null;
 
-// One puzzle of each kind waits ready, so starting a game is instant.
-let filling = false;
-export async function fillPool(variants, diffs) {
+// Puzzles wait ready in a pool, so starting a game is instant: one of each kind,
+// and today's dailies. Each job is { key, args }.
+let queue = [], filling = false;
+export async function fillPool(jobs, stale) {
+  queue = jobs;
   if (filling) return;
   filling = true;
   background ||= makeRunner();
-  for (const variant of variants) for (const diff of diffs) {
-    const k = `${variant}:${diff}`;
-    if (load('pool', {})[k]) continue;
-    const p = await background('generate', { variant, diff });
-    if (p) save('pool', { ...load('pool', {}), [k]: p });
+  const old = load('pool', {}), keep = Object.fromEntries(Object.entries(old).filter(([k]) => !stale(k)));
+  if (Object.keys(keep).length !== Object.keys(old).length) save('pool', keep);
+  while (queue.length) {
+    const { key, args } = queue.shift();
+    if (load('pool', {})[key]) continue;
+    const p = await background('generate', args);
+    if (p) save('pool', { ...load('pool', {}), [key]: p });
   }
   filling = false;
 }
-export async function takePuzzle(variant, diff) {
-  const pool = load('pool', {}), k = `${variant}:${diff}`, p = pool[k];
-  if (p) { delete pool[k]; save('pool', pool); return p; }
-  return run('generate', { variant, diff });
+export async function takePuzzle(key, args) {
+  const pool = load('pool', {}), p = pool[key];
+  if (p) { delete pool[key]; save('pool', pool); return p; }
+  return run('generate', args);
 }

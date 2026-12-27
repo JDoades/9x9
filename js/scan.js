@@ -1,6 +1,7 @@
 // Reads a printed 9×9 sudoku from a photo, entirely on the device: find the
 // grid, flatten it, then read each cell with a small neural network.
 import WEIGHTS from './digits.js';
+import { solve, topology } from './engine.js';
 
 const CELL = 48, SIDE = CELL * 9;
 
@@ -162,28 +163,49 @@ function cutout(flat, r, c, floor) {
   return out;
 }
 
-/**
- * Takes RGBA pixels, ideally about 1000 across. Returns null if there's no grid,
- * or { vals, unsure }: 81 digits (0 for blank) and the cells worth checking.
- */
-export function scan(image) {
-  const { width: w, height: h } = image, ink = inkMap(image), dark = new Uint8Array(w * h);
-  for (let i = 0; i < ink.length; i++) dark[i] = ink[i] > 0.16 ? 1 : 0;
-  const least = Math.min(w, h) * 0.3;
+/** Finds the shape most like a sudoku grid and flattens it to a square. */
+function findGrid(ink, w, h) {
+  const least = Math.min(w, h) * 0.3, dark = new Uint8Array(w * h);
   let best = null;
-  for (const s of shapes(dark, w, h).filter((b) => b.x1 - b.x0 > least && b.y1 - b.y0 > least).sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0)).slice(0, 6)) {
-    const flat = flatten(ink, w, h, [s.tl, s.tr, s.br, s.bl]), score = gridness(flat, 0.12);
-    if (!best || score > best.score) best = { flat, score };
+  // Faint lines need a low bar and blurry ones a high one, so try each in turn.
+  for (const bar of [0.16, 0.1, 0.25]) {
+    for (let i = 0; i < ink.length; i++) dark[i] = ink[i] > bar ? 1 : 0;
+    for (const s of shapes(dark, w, h).filter((b) => b.x1 - b.x0 > least && b.y1 - b.y0 > least).sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0)).slice(0, 6)) {
+      const flat = flatten(ink, w, h, [s.tl, s.tr, s.br, s.bl]), score = gridness(flat, bar * 0.75);
+      if (!best || score > best.score) best = { flat, score };
+    }
+    if (best?.score > 0.85) break;
   }
-  if (!best || best.score < 0.6) return null;
-  const { flat } = best, strong = Float32Array.from(flat).sort()[Math.floor(flat.length * 0.97)];
-  const vals = new Array(81).fill(0), unsure = [];
+  return best;
+}
+function readCells(flat) {
+  const strong = Float32Array.from(flat).sort()[Math.floor(flat.length * 0.97)], vals = new Array(81).fill(0), sureness = [];
   for (let i = 0; i < 81; i++) {
     const img = cutout(flat, (i / 9) | 0, i % 9, strong * 0.35);
     if (!img) continue;
     const { digit, sure } = classify(img);
     vals[i] = digit;
-    if (sure < 0.9) unsure.push(i);
+    sureness.push([i, sure]);
   }
-  return { vals, unsure, score: best.score };
+  // Turned digits can look like other digits, but they won't make a sound puzzle.
+  const topo = topology('classic'), clashes = vals.filter((v, i) => v && topo.peers[i].some((p) => vals[p] === v)).length;
+  return { vals, unsure: sureness.filter(([, s]) => s < 0.97).map(([i]) => i), clashes, sound: !clashes && sureness.length > 16 && solve(vals, topo, 2).count === 1 };
+}
+const quarterTurn = (flat) => { const out = new Float32Array(flat.length); for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) out[y * SIDE + x] = flat[(SIDE - 1 - x) * SIDE + y]; return out; };
+
+/**
+ * Takes RGBA pixels, ideally about 1000 across. Returns null if there's no grid,
+ * or { vals, unsure }: 81 digits (0 for blank) and the cells worth checking.
+ */
+export function scan(image) {
+  const { width: w, height: h } = image, grid = findGrid(inkMap(image), w, h);
+  if (!grid || grid.score < 0.6) return null;
+  let best = readCells(grid.flat), { flat } = grid;
+  // If it doesn't make sense this way up, see whether turning it does.
+  for (let turn = 1; turn < 4 && !best.sound; turn++) {
+    flat = quarterTurn(flat);
+    const r = readCells(flat);
+    if (r.sound || r.clashes * 2 < best.clashes) best = r;
+  }
+  return { vals: best.vals, unsure: best.unsure, score: grid.score };
 }
