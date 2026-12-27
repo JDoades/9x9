@@ -18,7 +18,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 
 ## Before you release a change
 
-Run `npm run stamp`. It updates the version in `sw.js`, which is how installed copies notice there's something new. They fetch it in the background and switch over by themselves the next time nobody's in the middle of anything. `npm test` fails if you forget.
+Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. Players see that number by tapping 9×9 on the home page. The stamp goes in `sw.js`, and is how installed copies notice there's something new. They fetch it in the background and switch over by themselves the next time nobody's in the middle of anything. `npm test` fails if you forget.
 
 ## Layout
 
@@ -37,6 +37,7 @@ Run `npm run stamp`. It updates the version in `sw.js`, which is how installed c
 | `js/app.js` | Screens, input, game state |
 | `js/store.js` | Saving, backups, puzzle pool, web worker |
 | `js/content.js` | Icons, technique descriptions, badges |
+| `js/version.js` | Version number and what's new |
 | `sw.js` | Offline cache |
 
 Difficulty comes from the hardest technique a puzzle needs, not from how many numbers are filled in. Changing the generator or the technique order changes which puzzle each daily date produces, and a test fails if that happens.

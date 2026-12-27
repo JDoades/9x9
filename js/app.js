@@ -8,6 +8,7 @@ import * as fx from './effects.js';
 import { PUZZLE as FIRST, STOPS } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
+import { RELEASE } from './version.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app'), tabs = $('#tabs'), sheetWrap = $('#sheet-wrap'), sheet = $('#sheet'), toastEl = $('#toast');
@@ -243,7 +244,7 @@ function dailySheet(again) {
 function viewHome() {
   const cur = games[0], today = dayKey(), st = streaks().now, won = resultsOn(today).length, kind = variantOf(prefs.variant);
   const fresh = !cur && !records.length && !prefs.toured;
-  app.innerHTML = pageHead('9×9') + `
+  app.innerHTML = pageHead('<button data-act="about" aria-label="9×9. Version and what’s new">9×9</button>') + `
   ${fresh ? `<button class="row card" data-act="tour">${icon('tabLearn')}<span class="grow"><strong>New to sudoku?</strong><span>Learn by playing one. It takes two minutes.</span></span><span class="end">Start</span></button>` : ''}
   ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${mini(cur)}
     <span class="grow"><strong>Continue</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${gameTitle(cur)}` : gameTitle(cur)}${cur.variant !== 'classic' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
@@ -1281,6 +1282,22 @@ function offerInstall() {
   save('installAsked', Date.now());
   installSheet();
 }
+// ---- version
+
+const VERSION_SAYS = {
+  checking: 'Checking for a newer version…', latest: 'You’re on the latest version.', loading: 'A newer version is downloading.',
+  ready: 'A newer version is ready. It goes in when you close this.',
+  offline: 'You’re offline, so there’s no way to check for a newer version.', failed: 'Couldn’t check for a newer version. Try again in a moment.',
+};
+let askVersion = null; // set once the service worker is registered
+const sayVersion = (state) => { const p = $('#version'); if (p) p.textContent = VERSION_SAYS[state]; };
+function aboutSheet() {
+  openSheet(sheetHead('9×9') + `<p class="version"><strong>Version ${RELEASE.n}</strong><span>${fromKey(RELEASE.on).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</span></p>
+  <p class="hintline" id="version" role="status"></p>
+  <h3>What’s new</h3><ul class="news">${RELEASE.news.map((x) => `<li>${x}</li>`).join('')}</ul>`);
+  if (askVersion) { sayVersion('checking'); askVersion().then(sayVersion); }
+}
+
 let offlineReady = false;
 function settings() {
   const sw = (k, name, note = '') => `<button class="set" role="switch" aria-checked="${!!S[k]}" data-act="toggle" data-k="${k}"><span class="grow">${name}${note ? `<small>${note}</small>` : ''}</span><i class="switch"></i></button>`;
@@ -1345,6 +1362,7 @@ const actions = {
   filmStop: (d) => { film.playing = false; seek(+d.n); }, filmShow: showStuck,
   // game
   result: () => resultSheet(won.note, won.fresh),
+  about: aboutSheet,
   leave: () => film?.won ? backToResult() : go(view !== 'game' ? above() : g.kind === 'practice' ? 'learn' : g.kind === 'daily' ? cameFrom : 'home'),
   quit: () => { closeSheet(); actions.leave(); }, moreDaily: () => { closeSheet(); day = g.date; prefs.variant = g.variant; savePrefs(); go('daily'); },
   again: () => { closeSheet(); newGame(g.diff, g.variant); },
@@ -1468,6 +1486,7 @@ function whenQuiet(fn) {
 }
 if ('serviceWorker' in navigator && isSecureContext) {
   let had = !!navigator.serviceWorker.controller; // false on a first visit, when there's nothing to replace
+  let swapped = false; // a newer version has taken over, and this page is about to reload into it
   navigator.serviceWorker.ready.then(() => { offlineReady = true; const p = $('#offline'); if (p) p.textContent = 'Ready to play offline.'; });
   navigator.serviceWorker.register('sw.js').then((reg) => {
     // Installed apps can stay open for days, so look on return and now and then.
@@ -1476,9 +1495,20 @@ if ('serviceWorker' in navigator && isSecureContext) {
     setInterval(look, 36e5);
     const ready = (w) => had && whenQuiet(() => w.postMessage('update'));
     if (reg.waiting) ready(reg.waiting);
+    const state = () => (swapped || (had && reg.waiting) ? 'ready' : had && reg.installing ? 'loading' : 'latest');
+    askVersion = async () => {
+      if (state() === 'latest') {
+        if (!navigator.onLine) return 'offline';
+        try { await reg.update(); } catch { return navigator.onLine ? 'failed' : 'offline'; }
+      }
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => sayVersion(w.state === 'redundant' ? 'failed' : state()));
+      return state();
+    };
     reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => w.state === 'installed' && ready(w)); });
   }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    swapped = had;
     if (had) whenQuiet(() => {
       try { sessionStorage['9x9:at'] = JSON.stringify([view, scrollY]); } catch {}
       location.reload();
