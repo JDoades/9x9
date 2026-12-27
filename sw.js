@@ -1,5 +1,5 @@
 // VERSION is stamped by scripts/stamp.mjs from the contents of every cached file.
-const VERSION = '1ffba743952a';
+const VERSION = '6ed274f28ac9';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'fonts/atkinson-next.woff2',
   'js/app.js', 'js/engine.js', 'js/explain.js', 'js/bits.js', 'js/cages.js', 'js/store.js', 'js/content.js', 'js/version.js', 'js/symbols.js', 'js/worker.js',
   'js/coach.js', 'js/effects.js', 'js/tour.js', 'js/examples.js', 'js/scan.js', 'js/digits.js',

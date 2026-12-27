@@ -1,7 +1,7 @@
 // What stands in for 1 to 9 on the board. Puzzles, saves and links always use
 // numbers. This only changes how they look, and how hints talk about them.
 const LETTERS = [...'ABCDEFGHI'];
-/** Nine that are easy to tell apart, by colour as well as shape. */
+/** Nine that are easy to tell apart, by colour as well as shape. The first stands for the set. */
 export const PACKS = {
   animals: ['🐸', '🦊', '🐼', '🐷', '🐥', '🐳', '🦄', '🐙', '🐵'],
   food: ['🍓', '🍋', '🥦', '🍇', '🥕', '🍩', '🍟', '🍙', '🍕'],
@@ -9,9 +9,10 @@ export const PACKS = {
 };
 export let symbols = 'numbers';
 let set = null;
-export function useSymbols(kind, pack) {
-  symbols = kind;
-  set = kind === 'letters' ? LETTERS : kind === 'emoji' ? PACKS[pack] || PACKS.animals : null;
+/** Letters and Emoji are types of sudoku. Every other type uses numbers. */
+export function useSymbols(variant, pack) {
+  set = variant === 'letters' ? LETTERS : variant === 'emoji' ? PACKS[pack] || PACKS.animals : null;
+  symbols = set ? variant : 'numbers';
 }
 export const sym = (d) => (set && d ? set[d - 1] : d);
 /** "an 8", "a B" */

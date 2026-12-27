@@ -93,6 +93,15 @@ test('with letters or emoji, no hint gives a number away', () => {
   assert.equal(sym(5), 5); assert.equal(words('A number.'), 'A number.');
 });
 
+test('Letters and Emoji are classic sudoku with puzzles of their own', () => {
+  const [classic, ...rest] = ['classic', 'letters', 'emoji'].map((variant) => E.generate({ variant, diff: 'medium', seed: `daily-2026-12-27-${variant}-medium` }));
+  for (const p of rest) {
+    assert.equal(E.topology(p.variant), E.topology('classic')); assert.equal(E.levelsFor(p.variant).length, 7); assert.equal(p.level, 2); assert.notEqual(p.given, classic.given);
+    assert.equal(E.inspect([...p.given].map(Number), 'classic').solution.join(''), p.solution);
+  }
+  assert.deepEqual(rest.map((p) => p.variant), ['letters', 'emoji']);
+});
+
 // Results and streaks rely on a date always giving the same puzzle.
 test('past dailies never change', () => {
   const kinds = [['evil', 'classic'], ['easy', 'classic'], ['medium', 'classic'], ['medium', 'diagonal'], ['hard', 'classic'], ['hard', 'hyper'], ['expert', 'classic']];

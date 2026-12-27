@@ -1,11 +1,10 @@
 // The version that's running, shown by tapping 9×9 on the home page. Raise `n`
 // for every release and say what's new in it. `npm test` checks that you did.
 export const RELEASE = {
-  n: 10,
+  n: 11,
   on: '2026-12-27',
   news: [
-    'Play with letters or emoji instead of numbers. Pick yours at the top of Settings.',
-    'Every finished puzzle now shares with its emoji grid, including friends’ challenges and your own puzzles.',
-    'You can share recent games later from the Stats page.',
+    'Letters and Emoji are now their own types of sudoku, next to Classic and Killer. Each has its own dailies and best times.',
+    'Boxes where you used possibles now show blue in your result. Possibles in every cell turn the whole board blue.',
   ],
 };

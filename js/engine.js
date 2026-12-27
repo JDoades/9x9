@@ -29,6 +29,9 @@ export const VARIANTS = [
     blurbs: ['Plenty of numbers to start you off.', 'Small cages and a few numbers.', 'Needs cage totals and the rule of 45.', 'Wider sums, pairs and triples.', 'Innies, outies and big cages.', '', 'Beyond every named trick.'] },
   { id: 'six', name: '6×6', blurb: '1 to 6 in boxes of six. Good for a spare minute.', levels: ['beginner', 'easy', 'medium'],
     clues: { beginner: 20, easy: 15, medium: 8 } },
+  // The same rules as another type, but not played with numbers. See symbols.js.
+  { id: 'letters', name: 'Letters', rules: 'classic', blurb: 'Classic rules, with A to I instead of numbers.' },
+  { id: 'emoji', name: 'Emoji', rules: 'classic', blurb: 'Classic rules, with nine emoji instead of numbers.' },
 ];
 
 // ---------------------------------------------------------------- topology
@@ -40,6 +43,8 @@ const topoCache = {};
 export function topology(variant = 'classic', cages = null) {
   if (cages) return cageTopology(cages);
   if (topoCache[variant]) return topoCache[variant];
+  const { rules } = VARIANTS.find((v) => v.id === variant) || {};
+  if (rules) return (topoCache[variant] = topology(rules));
   const n = variant === 'six' ? 6 : 9, bw = 3, bh = n / 3, seq = (f) => Array.from({ length: n }, (_, k) => f(k));
   const units = [];
   const add = (type, name, cells) => units.push({ type, name, cells });

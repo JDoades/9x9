@@ -150,34 +150,59 @@ const groups = {
       assert.deepEqual((await from({ ...old, id: g.id })).split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)), rows); assert.doesNotMatch(await from({ ...old, id: 'gone' }), /🟩|undefined|Can you/);
     });
   },
+  blue: async ({ page, daily, act, at, key, game, start, fill, shot, step }) => {
+    const box = (i) => 3 * Math.floor(i / 27) + Math.floor((i % 9) / 3);
+    const finish = async (g) => { await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await fill(g); await page.locator('.result').waitFor(); await act('shareResult').tap(); const { text } = await page.evaluate(() => window.shared), grid = text.split('\n').filter((l) => /^[🟩🟦🟨🟥]{3}$/u.test(l)).join('\n'); assert.equal(await page.locator('.emoji').textContent(), grid); return { text, grid: [...grid.replace(/\n/g, '')] }; };
+    await step('possibles in one cell turn only its box blue', async () => {
+      const g = await start('medium'), i = empties(g).find((x) => box(x) === 4) ?? empties(g)[0]; await at(i).tap(); await act('poss').tap(); await act('poss').tap(); await page.reload(); await page.locator('.continue').tap();
+      const { text, grid } = await finish(g); assert.deepEqual(grid, Array.from({ length: 9 }, (_, b) => (b === box(i) ? '🟦' : '🟩'))); assert.match(text, /🟦 Possibles, no mistakes, no hints/); assert.doesNotMatch(text, /✨/); assert.match(await page.locator('.result').textContent(), /no hints, with possibles\./); await act('quit').tap();
+    });
+    await step('switched on but never shown stays green', async () => { const g = await start('medium'); await act('poss').tap(); await act('poss').tap(); const { text, grid } = await finish(g); assert.ok(grid.every((x) => x === '🟩')); assert.match(text, /✨/); await act('quit').tap(); });
+    await step('possibles in every cell turn the whole board blue, with mistakes and hints on top', async () => {
+      const g = await daily('medium'), e = empties(g); await act('poss').tap(); await page.locator('#toast button').tap(); await act('poss').tap();
+      await at(e[0]).tap(); await key((+g.solution[e[0]] % 9) + 1).tap(); await key(+g.solution[e[0]]).tap();
+      const { text, grid } = await finish(g); assert.deepEqual(grid, Array.from({ length: 9 }, (_, b) => (b === box(e[0]) ? '🟥' : '🟦'))); assert.match(text, /❌ 1 {2}🟦 Possibles/); await page.waitForTimeout(400); await shot('result-blue');
+      await act('moreDaily').tap(); await act('shareDay').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text); await page.locator('#tabs [data-v=stats]').tap(); await act('shareRecord').tap(); assert.equal((await page.evaluate(() => window.shared)).text, text);
+    });
+    await step('always starting with possibles in every cell is blue too', async () => { await act('settings').tap(); await page.locator('[data-k=possDefault]').tap(); await page.locator('[data-k=possAll][data-v=true]').tap(); await act('closeSheet').tap(); await page.locator('#tabs [data-v=home]').tap(); const { grid } = await finish(await start('beginner', 'hyper')); assert.ok(grid.every((x) => x === '🟦')); await page.waitForTimeout(300); await shot('result-blue-all'); });
+  },
   symbols: async ({ page, act, at, key, game, start, fill, shot, step }) => {
-    const use = async (k, v) => { await page.locator(`[data-act=pick][data-k=${k}][data-v=${v}]`).tap(); };
-    const { PACKS } = await import('../js/symbols.js'), board = () => page.locator('#board').textContent();
+    const { PACKS } = await import('../js/symbols.js'), board = () => page.locator('#board').textContent(), pad = () => page.locator('.key b').allTextContents();
     const plain = (s) => s.replace(/R\dC\d|(rows?|columns?|box) \d|\d+ (more )?\w+/gi, '');
     let g;
-    await step('letters on the board, the pad and in hints', async () => {
-      await act('settings').tap(); await use('symbols', 'letters'); await shot('symbols-settings'); await act('closeSheet').tap();
-      g = await start('medium'); assert.match(await board(), /^[A-I\s]+$/); assert.equal(await page.locator('.key b').allTextContents().then((x) => x.join('')), 'ABCDEFGHI');
-      assert.equal(await page.locator('#board').textContent().then((x) => x.replace(/\s/g, '')), [...g.given].filter((c) => c !== '0').map((c) => 'ABCDEFGHI'[c - 1]).join(''));
+    await step('Letters is a type of its own: board, pad and hints', async () => {
+      await page.locator('[data-act=variant][data-v=letters]').tap(); await shot('symbols-home'); assert.equal(await page.locator('.packs').count(), 0); assert.equal(await page.locator('[data-act=newGame]').count(), 7);
+      g = await start('medium', 'letters'); assert.equal(g.variant, 'letters'); assert.match(await page.locator('#sub').textContent(), /Letters/); assert.equal((await pad()).join(''), 'ABCDEFGHI');
+      assert.equal((await board()).replace(/\s/g, ''), [...g.given].filter((c) => c !== '0').map((c) => 'ABCDEFGHI'[c - 1]).join(''));
       const [i, j] = empties(g); await at(i).tap(); await page.keyboard.press('abcdefghi'[g.solution[i] - 1]); assert.equal((await game()).values[i], +g.solution[i]);
       await at(j).tap(); await key((+g.solution[j] % 9) + 1).tap(); await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /^Why not [A-I]\?$/); await act('hintApply').tap();
-      await act('hint').tap(); await act('hintMore').tap(); assert.doesNotMatch(plain(await page.locator('#hintbox p').textContent()), /\d|number/);
+      await act('hint').tap(); await act('hintMore').tap(); assert.doesNotMatch(plain(await page.locator('#hintbox p').textContent()), /\d|number/); await act('hintClose').tap(); await act('leave').tap();
     });
-    await step('switching to emoji in the middle of a game', async () => {
-      await act('hintClose').tap(); await act('menu').tap(); await act('settings').tap(); await use('symbols', 'emoji'); await use('pack', 'silly'); await act('closeSheet').tap();
-      const text = await board(); assert.doesNotMatch(text, /[A-I0-9]/); assert.ok(PACKS.silly.some((x) => text.includes(x))); assert.deepEqual(await page.locator('.key b').allTextContents(), PACKS.silly);
+    await step('Emoji lets you choose a set, and keeps it', async () => {
+      await page.locator('[data-act=variant][data-v=emoji]').tap(); assert.equal(await page.locator('[data-act=pack]').count(), 3); await page.locator('[data-act=pack][data-v=silly]').tap(); await shot('symbols-emoji-home');
+      await page.reload(); assert.equal(await page.locator('[data-act=pack][data-v=silly]').getAttribute('aria-pressed'), 'true');
+      g = await start('medium', 'emoji'); assert.deepEqual(await pad(), PACKS.silly); assert.doesNotMatch(await board(), /[A-I0-9]/);
       const wide = await page.evaluate(() => [...document.querySelectorAll('.cell b, .key b')].filter((b) => { const r = b.getBoundingClientRect(), o = b.parentElement.getBoundingClientRect(); return r.width > o.width || r.height > o.height; }).length); assert.equal(wide, 0);
       const tint = (i) => at(i).evaluate((c) => getComputedStyle(c).backgroundColor), e = empties(g); await at(e[1]).tap(); await key(+g.solution[e[1]]).tap(); await page.keyboard.press('Escape');
       const far = [...g.given].findIndex((c, i) => c !== '0' && Math.floor(i / 9) > 5 && i % 9 > 5); assert.notEqual(await tint(far), await tint(e.at(-1)), 'printed ones stand out');
-      await shot('symbols-emoji');
+      await shot('symbols-emoji'); await act('leave').tap(); await page.locator('[data-act=pack][data-v=food]').tap(); await page.locator('.continue').tap(); assert.deepEqual(await pad(), PACKS.food, 'a game under way follows the set'); assert.equal((await game()).id, g.id);
     });
     await step('emoji win, and the shared result is the usual one', async () => {
       await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); await fill(g); await page.locator('.result').waitFor(); await act('shareResult').tap();
       const { text } = await page.evaluate(() => window.shared); assert.ok(text.includes(`#p=${g.given}`)); assert.equal(text.split('\n').filter((l) => /^[🟩🟨🟥]{3}$/u.test(l)).length, 3);
       await act('replay').tap(); await page.locator('#film').waitFor(); assert.doesNotMatch(await board(), /[0-9]/); await act('leave').tap(); await page.locator('.result').waitFor(); await act('quit').tap();
     });
-    await step('Killer and the lessons keep their numbers', async () => {
-      await start('easy', 'killer'); assert.deepEqual((await page.locator('.key b').allTextContents()).join(''), '123456789'); await act('leave').tap();
+    await step('it has its own dailies, best times and links', async () => {
+      assert.match(await page.locator('[data-act=newGame][data-d=medium] .end').textContent(), /Best/); await page.locator('[data-act=variant][data-v=classic]').tap(); assert.doesNotMatch(await page.locator('[data-act=newGame][data-d=medium] .end').textContent(), /Best/);
+      await act('daily').tap(); await page.locator('[data-act=pickKind][data-v=emoji]').tap(); await page.locator('#sheet [data-act=pack][data-v=animals]').tap(); await page.waitForTimeout(400); await shot('symbols-daily'); await page.setViewportSize({ width: 320, height: 568 }); assert.ok(await page.locator('#sheet .packs + .hintline').evaluate((p) => p.scrollWidth <= p.clientWidth && p.clientHeight < 40), 'the set fits on one line'); await page.setViewportSize({ width: 390, height: 664 }); await act('playPick').tap(); await page.locator('#board').waitFor(); assert.deepEqual(await pad(), PACKS.animals);
+      const x = await game(); assert.equal(x.kind, 'daily'); assert.equal(x.variant, 'emoji'); await act('leave').tap(); await page.locator('#tabs [data-v=daily]').tap(); await page.locator('[data-act=variant][data-v=emoji]').tap(); assert.equal(await page.locator('[data-act=pack]').count(), 3); await shot('symbols-daily-tab');
+      await page.goto('about:blank'); await page.goto(`${url}#p=${x.given}&v=emoji`); await page.locator('#board').waitFor(); assert.deepEqual(await pad(), PACKS.animals); await act('leave').tap();
+    });
+    await step('every other type, the lessons and entering a puzzle keep numbers', async () => {
+      if (!(await page.locator('[data-act=create]').count())) await page.locator('#tabs [data-v=home]').tap();
+      await act('create').tap(); assert.equal((await pad()).join(''), '123456789'); assert.equal(await page.locator('[data-act=draftVariant]').count(), 4); assert.equal(await page.locator('[data-act=draftVariant][aria-pressed=true]').getAttribute('data-v'), 'classic'); await page.locator('header [data-act=go][data-v="home"]').tap();
+      for (const v of ['classic', 'killer']) { await start('easy', v); assert.equal((await pad()).join(''), '123456789'); await act('leave').tap(); }
+      await act('settings').tap(); assert.equal(await page.locator('#sheet [data-k=symbols]').count(), 0); await act('closeSheet').tap();
       await page.locator('#tabs [data-v=learn]').tap(); await act('tour').tap(); await page.locator('#board').waitFor(); assert.match(await board(), /^[0-9?\s]+$/); await act('leave').tap();
     });
     await step('colours show on Hyper’s shaded boxes', async () => {

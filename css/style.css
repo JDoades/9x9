@@ -75,8 +75,9 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 
 .seg { display: flex; background: color-mix(in oklab, var(--ink) 8%, transparent); border-radius: .75rem; padding: .2rem; }
 .seg button { flex: 1; min-height: 2.5rem; border-radius: .6rem; text-align: center; font-weight: 600; font-size: .92rem; color: var(--soft); padding: 0 .3rem; }
-/* Five types have to fit across the smallest phones. */
-.seg.many button { flex: 1 1 auto; padding: 0 .1rem; font-size: clamp(.78rem, 3.9vw, .92rem); }
+/* Up to four types to a row, however small the phone. */
+.seg.many { flex-wrap: wrap; row-gap: .2rem; } .seg.many button { flex: 1 1 22%; padding: 0 .1rem; font-size: clamp(.78rem, 3.9vw, .92rem); }
+.packs { margin-top: .6rem; } .packs + .hintline { font-size: min(1.25rem, 5.4vw); letter-spacing: .15em; text-align: center; white-space: nowrap; margin: .6rem 0; }
 .seg [aria-pressed=true] { background: var(--raise); color: var(--ink); box-shadow: 0 1px 2px #0002; }
 [data-theme=night] .seg [aria-pressed=true], [data-theme=black] .seg [aria-pressed=true] { background: var(--line); }
 .btn { min-height: 3rem; padding: .5rem 1.1rem; border-radius: .8rem; font-weight: 650; text-align: center; background: color-mix(in oklab, var(--ink) 8%, transparent); }
