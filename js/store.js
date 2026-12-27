@@ -26,7 +26,8 @@ export const DEFAULTS = {
   errors: 'answers', limit: 0, tidy: true, possDefault: false, possAll: false, autoFinish: true,
   numberFirst: false, pad: 'row', counts: true,
   hlPeers: true, hlSame: true, hlNotes: true,
-  timer: true, haptics: true, sound: false, awake: true,
+  timer: true, haptics: true, awake: true,
+  sounds: true, // was `sound`, and off. The new name lets everyone start with it on
   theme: 'auto', accent: 'blue', digits: 'normal', motion: true,
 };
 

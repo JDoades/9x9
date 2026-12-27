@@ -111,8 +111,10 @@ const animated = () => S.motion && !stillMotion.matches;
 const buzz = (p) => { if (S.haptics) try { navigator.vibrate?.(p); } catch {} };
 let audio = null;
 function tone(freqs, len = 0.09, gap = 0.07) {
-  if (!S.sound) return;
+  if (!S.sounds) return;
   try {
+    // On iPhones: obey the silent switch, and play over music instead of stopping it.
+    if (!audio && navigator.audioSession) navigator.audioSession.type = 'ambient';
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
     audio.resume();
     freqs.forEach((f, k) => {
@@ -1314,7 +1316,7 @@ function settings() {
   <h3>Appearance</h3>${pick('theme', 'Theme', [['auto', 'Auto'], ['day', 'Day'], ['paper', 'Paper'], ['night', 'Night'], ['black', 'Black']])}
   <div class="set col"><span>Pen colour</span><div class="inks" role="group" aria-label="Pen colour">${['blue', 'green', 'purple', 'pink', 'orange'].map((a) => `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${upper(a)}"><b>9</b></button>`).join('')}</div></div>
   ${pick('digits', 'Number size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']])}${sw('motion', 'Animations')}
-  <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sound', 'Sounds')}
+  <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sounds', 'Sounds')}
   <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}
   <button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
   <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
@@ -1402,7 +1404,7 @@ const actions = {
   draftPaste: async () => { try { const v = readGrid(await navigator.clipboard.readText(), draft.variant); if (v) { draft.vals = v; draft.unsure.clear(); paintDraft(); } else toast(`Copy a puzzle as ${topology(draft.variant).cells.length} digits, with 0 or a dot for blanks, then tap Paste.`, null, 5000); } catch { toast('Your browser won’t let us read the clipboard.'); } },
   draftPlay: () => playCustom(draft.vals, draft.variant),
   // settings
-  toggle: (d) => { S[d.k] = !S[d.k]; saveSettings(); applyTheme(); if (d.k === 'sound') tone([523, 784]); if (d.k === 'haptics') buzz(20); settings(); $(`[data-k="${d.k}"]`, sheet)?.focus({ preventScroll: true }); },
+  toggle: (d) => { S[d.k] = !S[d.k]; saveSettings(); applyTheme(); if (d.k === 'sounds') tone([523, 784]); if (d.k === 'haptics') buzz(20); settings(); $(`[data-k="${d.k}"]`, sheet)?.focus({ preventScroll: true }); },
   pick: (d) => { if (d.k === 'possAll' && view === 'game') g.possAll = d.v === 'true'; S[d.k] = d.v === 'true' ? true : d.v === 'false' ? false : d.k === 'limit' ? +d.v : d.v; saveSettings(); applyTheme(); settings(); $(`[data-k="${d.k}"][data-v="${d.v}"]`, sheet)?.focus({ preventScroll: true }); },
   install: async () => {
     if (!installEvent) return installSheet();
