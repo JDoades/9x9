@@ -155,6 +155,9 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 
 .controls { width: 100%; max-width: 34rem; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; gap: .4rem; padding: 0 6px; }
 .guide { background: var(--raise); border-radius: .9rem; padding: .7rem .9rem .3rem; line-height: 1.35; } .guide .player { justify-content: space-between; min-height: 2.75rem; } .guide .btn { min-height: 2.5rem; }
+.guide .player .text-btn { min-width: 4rem; } .guide.yes { background: color-mix(in oklab, var(--pen) 14%, var(--raise)); }
+.cell.off b { opacity: .12; } .cell .ask { color: var(--pen); font-weight: 700; animation: ask 1.1s ease-in-out infinite alternate; } @keyframes ask { from { opacity: .45; scale: .85; } to { scale: 1.1; } }
+[data-led] :is(.tools, [data-act=menu]), [data-simple] :is(.clock, .key small, #sub) { display: none; } [data-led] .guide p { min-height: 4.05em; } .game[data-simple] .tools { grid-template-columns: repeat(3, 1fr) !important; } [data-simple] :is(#t-redo, #t-notes, #t-poss, #t-colour) { display: none; }
 .tool.point { background: var(--wash); box-shadow: inset 0 0 0 2px var(--pen); }
 .game[data-guide] { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 21.5rem, 44rem) !important; }
 .film { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: .5rem; padding: 0 .6rem; } .say { min-height: 3.4rem; display: flex; align-items: center; gap: .8rem; } .say p { flex: 1; line-height: 1.35; }
@@ -205,5 +208,5 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .loading { display: grid; place-items: center; gap: 1rem; padding: 1.5rem 0; } .loading .dots { width: 3.2rem; gap: .4rem; } .loading i { animation: blink 1.1s infinite; } .loading i:nth-child(3n+2) { animation-delay: .15s; } .loading i:nth-child(3n) { animation-delay: .3s; } @keyframes blink { 50% { opacity: .2; } }
 #toast { position: fixed; z-index: 20; inset: calc(env(safe-area-inset-top) + .5rem) 0 auto; margin: 0 auto; width: fit-content; max-width: min(30rem, calc(100vw - 1.5rem)); display: flex; align-items: center; gap: .8rem; background: var(--ink); color: var(--bg); padding: .7rem 1rem; border-radius: .8rem; font-weight: 550; line-height: 1.3; opacity: 0; translate: 0 -1rem; pointer-events: none; visibility: hidden; transition: opacity .18s, translate .18s, visibility .18s; }
 #toast.on { opacity: 1; translate: 0; pointer-events: auto; visibility: visible; } #toast button { font-weight: 700; text-decoration: underline; text-underline-offset: .2em; min-height: 2.75rem; margin: -.6rem 0; white-space: nowrap; }
-.still *, .still { animation-duration: .01ms !important; transition-duration: .01ms !important; }
-@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+.still *, .still { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }

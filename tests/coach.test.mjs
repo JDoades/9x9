@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { asked, found, weakest, boardAt, stuckMoments } from '../js/coach.js';
-import { PUZZLE, STOPS } from '../js/tour.js';
+import { LESSONS } from '../js/tour.js';
 import EXAMPLES from '../js/examples.js';
 import { unpackCages } from '../js/cages.js';
 import * as E from '../js/engine.js';
@@ -28,12 +28,29 @@ test('long pauses are found, and each names a move that was really there', () =>
   assert.deepEqual(stuckMoments({ ...game, log: log.map((l, k) => [k * 3, ...l.slice(1)]) }), []);
 });
 
-test('the guided game is sound', () => {
-  const vals = [...PUZZLE.given].map(Number);
-  assert.equal(E.inspect(vals).solution.join(''), PUZZLE.solution);
-  vals[40] = 3;
-  for (const s of STOPS) if (s.scene) assert.ok(s.scene(vals));
-  assert.ok(STOPS[STOPS.length - 1].end);
+test('the lessons are sound', () => {
+  const topo = E.topology('classic');
+  for (const { puzzle, stops } of Object.values(LESSONS)) {
+    const vals = [...puzzle.given].map(Number);
+    assert.equal(E.inspect(vals.slice()).solution.join(''), puzzle.solution);
+    for (const s of stops) {
+      assert.ok(s.say.length < 175, s.say);
+      if (s.scene) assert.ok(s.scene(vals));
+      if (s.at == null) continue;
+      // Exactly one number fits what's in view, and that's the answer.
+      const seen = new Set(s.only.flatMap((u) => topo.units[u].cells.map((i) => vals[i])));
+      assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].filter((d) => !seen.has(d)), [+puzzle.solution[s.at]], s.say);
+      assert.ok(!vals[s.at] && s.yes);
+      if (s.from) assert.ok(topo.units[s.from.unit].cells.includes(s.at) && vals[s.from.at]);
+      vals[s.at] = +puzzle.solution[s.at];
+    }
+    assert.ok(stops[stops.length - 1].end);
+  }
+  // What's left after the first lesson is always the only gap in a row, column or box.
+  const { puzzle, stops } = LESSONS.rules, vals = [...puzzle.given].map(Number);
+  for (const s of stops) if (s.at != null) vals[s.at] = +puzzle.solution[s.at];
+  assert.equal(vals.filter((v) => !v).length, 8);
+  while (vals.some((v) => !v)) { const step = E.nextStep(E.makeState(vals, topo), topo); assert.equal(step.key, 'fullHouse'); vals[step.place.i] = step.place.d; }
 });
 
 test('every technique has an example that shows it', () => {
