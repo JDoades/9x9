@@ -270,7 +270,8 @@ const groups = {
       assert.equal(await page.locator('.card.review').count(), 0, 'nothing to show yet');
       await seed(180); await page.clock.setFixedTime(new Date(2026, 10, 20, 12)); await page.reload(); assert.equal(await page.locator('.card.review').count(), 0, 'not in November');
       await page.clock.setFixedTime(new Date(2027, 0, 3, 12)); await page.reload(); assert.match(await page.locator('.card.review').textContent(), /Your 2026/); await shot('review-home');
-      await page.locator('.card.review').tap(); const img = page.locator('#poster img'); await img.waitFor(); assert.match(await img.getAttribute('alt'), /2026 in sudoku. 180 puzzles solved/); assert.equal(await img.evaluate((i) => i.decode().then(() => i.naturalHeight)), 1350); await shot('review');
+      await page.locator('.card.review').tap(); const img = page.locator('#poster canvas'); await img.waitFor(); assert.match(await img.getAttribute('aria-label'), /2026 in sudoku. 180 puzzles solved/); const look = () => page.evaluate(() => document.querySelector('#poster canvas').toDataURL()); await page.waitForTimeout(1300); const early = await look(); await shot('review-early'); await page.waitForTimeout(3000); assert.notEqual(await look(), early, 'it moves'); await shot('review');
+      await act('replayPoster').tap(); await page.waitForTimeout(300); assert.equal(await page.locator('#poster canvas').count(), 1);
     });
     await step('the picture shares as a file, or saves where sharing isn’t offered', async () => {
       await page.evaluate(() => { navigator.canShare = () => true; navigator.share = async (x) => { window.sent = x.files[0]; }; }); await act('sharePoster').tap(); assert.deepEqual(await page.evaluate(() => [window.sent.name, window.sent.type, window.sent.size > 20000]), ['9x9-2026.png', 'image/png', true]);
@@ -278,8 +279,8 @@ const groups = {
       if (shots) await d.saveAs(`${shots}/review-picture.png`);
     });
     await step('other years are a tap away, and it stays to be found again', async () => {
-      await page.locator('[data-act=review][data-y="2025"]').tap(); await page.locator('#poster img[alt^="2025"]').waitFor(); await act('closeSheet').tap(); assert.equal(await page.locator('.card.review').count(), 1);
-      await page.clock.setFixedTime(new Date(2027, 0, 8, 12)); await page.reload(); assert.equal(await page.locator('.card.review').count(), 0, 'gone after 7 January'); await page.locator('#tabs [data-v=stats]').tap(); await act('review').tap(); await page.locator('#poster img[alt^="2026"]').waitFor(); await act('closeSheet').tap();
+      await page.locator('[data-act=review][data-y="2025"]').tap(); await page.locator('#poster canvas[aria-label^="2025"]').waitFor(); await act('closeSheet').tap(); assert.equal(await page.locator('.card.review').count(), 1);
+      await page.clock.setFixedTime(new Date(2027, 0, 8, 12)); await page.reload(); assert.equal(await page.locator('.card.review').count(), 0, 'gone after 7 January'); await page.locator('#tabs [data-v=stats]').tap(); await act('review').tap(); await page.locator('#poster canvas[aria-label^="2026"]').waitFor(); await act('closeSheet').tap();
     });
   },
   first: async ({ page, act, game, fill, shot, step }) => {

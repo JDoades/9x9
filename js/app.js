@@ -11,7 +11,7 @@ import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 import { RELEASE } from './version.js';
 import * as rewards from './rewards.js';
 import { bossDay, bossOf } from './boss.js';
-import { yearsPlayed, yearIn, spoken, picture } from './review.js';
+import { yearsPlayed, yearIn, spoken, picture, play, WIDTH, HEIGHT } from './review.js';
 import { sym, an, words, symbols, useSymbols, PACKS } from './symbols.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -332,20 +332,23 @@ function reviewCard() {
   return year && yearsPlayed(records).includes(year)
     ? `<button class="row card review" data-act="review" data-y="${year}">${icon('tabStats')}<span class="grow"><strong>Your ${year} in sudoku</strong><span>See your year, and share it.</span></span>${icon('next')}</button>` : '';
 }
+let playPoster = null;
 let poster = null; // the picture on show, ready to share the moment it's tapped
 async function reviewSheet(year) {
   const all = yearsPlayed(records), y = yearIn(year, records, daily), now = new Date();
   poster = null;
   openSheet(sheetHead(`Your ${year}`) + `${all.length > 1 ? `<div class="seg" role="group" aria-label="Year">${all.slice(0, 4).map((v) => `<button data-act="review" data-y="${v}" aria-pressed="${v === year}">${v}</button>`).join('')}</div>` : ''}
-    <div class="poster" id="poster"><div class="loading">${dots(9)}</div></div>
-    <div class="stack"><button class="btn primary" data-act="sharePoster" disabled>Share picture</button></div>
+    <div class="poster" id="poster"><canvas width="${WIDTH}" height="${HEIGHT}" role="img" aria-label="${spoken(y, fmt)}"></canvas></div>
+    <div class="stack"><button class="btn primary" data-act="sharePoster" disabled>Share picture</button>${animated() ? '<button class="btn" data-act="replayPoster">Play it again</button>' : ''}</div>
     <p class="hintline">Counts what’s saved on this device.</p>`, () => { if (poster) URL.revokeObjectURL(poster.url); poster = null; });
   const box = $('#poster'), hue = +getComputedStyle(document.documentElement).getPropertyValue('--hue') || 258;
-  const blob = await picture(y, { hue, fmt, site: location.host, soFar: year === now.getFullYear() && (now.getMonth() < 11 || now.getDate() < 26) });
+  const opts = { hue, fmt, site: location.host, soFar: year === now.getFullYear() && (now.getMonth() < 11 || now.getDate() < 26) };
+  playPoster = () => { const old = $('canvas', box), fresh = old.cloneNode(); old.replaceWith(fresh); play(fresh, y, opts, animated()); };
+  playPoster();
+  const blob = await picture(y, opts);
   if (!box.isConnected) return;
-  if (!blob) { box.innerHTML = `<p>${spoken(y, fmt)}</p>`; return; }
+  if (!blob) return;
   poster = { file: new File([blob], `9x9-${year}.png`, { type: 'image/png' }), url: URL.createObjectURL(blob) };
-  box.innerHTML = `<img src="${poster.url}" width="1080" height="1350" alt="${spoken(y, fmt)}">`;
   $('[data-act=sharePoster]').disabled = false;
 }
 async function sharePoster() {
@@ -1595,7 +1598,7 @@ const actions = {
   boss: () => playBoss(), bossAgain: () => { closeSheet(); playBoss(true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.t),
   locked: (d) => { const u = rewards.UNLOCKS.find((x) => x.id === d.id); toast(`${u.name}: ${u.how[0].toLowerCase()}${u.how.slice(1)} to unlock it.`); },
   seeStuck: (d) => { openReplay(g.id, 'result'); film.playing = false; seek(+d.n); },
-  review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster,
+  review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster, replayPoster: () => playPoster(),
   statVariant: (d) => { statVariant = d.v; render(); },
   newGame: (d) => newGame(d.d),
   resume: (d) => { const x = games.find((y) => y.id === d.id); if (x) { closeSheet(); g = x; enterGame(); } },

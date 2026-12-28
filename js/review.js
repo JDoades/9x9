@@ -32,43 +32,81 @@ export const facts = (y, fmt) => [
 ];
 export const spoken = (y, fmt) => `${y.year} in sudoku. ${y.n} ${y.n === 1 ? 'puzzle' : 'puzzles'} solved. ${facts(y, fmt).map(([a, b]) => `${a}: ${b}`).join('. ')}.`;
 
-/** Draws it, 1080 by 1350, which suits both messages and social posts. */
-export async function picture(y, { hue, site, fmt, soFar }) {
-  const c = document.createElement('canvas'), x = c.getContext('2d'), W = (c.width = 1080), H = (c.height = 1350), pad = 84;
+export const WIDTH = 1080, HEIGHT = 1350;
+export const LENGTH = 3600; // how long it takes to play out, in ms
+const load = async () => { try { await Promise.all([400, 700, 800].map((w) => document.fonts.load(`${w} 40px 'Atkinson Next'`))); } catch {} };
+
+/** One moment of it, `ms` in. Leave `ms` out for the finished picture. */
+function draw(x, y, { hue, site, fmt, soFar }, ms = Infinity) {
+  const W = WIDTH, H = HEIGHT, pad = 84, half = (W - pad * 2) / 2;
+  /** From 0 to 1, starting at `from` and taking `len`. `bounce` overshoots a little. */
+  const part = (from, len) => { const k = Math.min(1, Math.max(0, (ms - from) / len)); return 1 - (1 - k) ** 3; };
+  const bounce = (from, len) => { const k = Math.min(1, Math.max(0, (ms - from) / len)); return k && 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2; };
   const font = (size, weight = 700) => (x.font = `${weight} ${size}px 'Atkinson Next', system-ui, sans-serif`);
-  try { await Promise.all([400, 700, 800].map((w) => document.fonts.load(`${w} 40px 'Atkinson Next'`))); } catch {}
   /** Shrinks to fit, so long names and big numbers stay inside. */
   const write = (text, px, py, size, weight, room = W - pad * 2) => { font(size, weight); while (x.measureText(text).width > room && size > 20) font((size -= 2), weight); x.fillText(text, px, py); };
+  /** Fades in while sliding up into place. */
+  const enter = (from, fn) => { const k = part(from, 420); if (!k) return; x.save(); x.globalAlpha = k; x.translate(0, (1 - k) * 46); fn(); x.restore(); };
+  const soft = '#ffffffb8';
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic';
   x.fillStyle = `oklch(34% .13 ${hue})`; x.fillRect(0, 0, W, H);
-  // A sudoku grid runs off the corner, with a few cells lit.
-  x.save(); x.translate(610, -70); x.rotate(0.12);
+  // A sudoku grid runs off the corner. A few cells are lit, and twinkle on screen.
+  x.save(); x.translate(610, -110); x.rotate(0.12);
   for (let r = 0; r < 9; r++) for (let q = 0; q < 9; q++) {
-    const lit = (r * 5 + q * 7 + y.n) % 11 === 0;
+    const lit = (r * 5 + q * 7 + y.n) % 11 === 0, k = bounce((r + q) * 45, 380) * (lit && ms < Infinity ? 1 + 0.1 * Math.sin(ms / 420 + r * 2 + q) : 1);
+    if (k <= 0) continue;
     x.fillStyle = lit ? `oklch(76% .16 ${(hue + r * 40) % 360})` : '#ffffff12';
-    x.beginPath(); x.roundRect(q * 66 + (q / 3 | 0) * 10, r * 66 + (r / 3 | 0) * 10, 58, 58, 10); x.fill();
+    x.beginPath(); x.roundRect(q * 66 + (q / 3 | 0) * 10 + 29 * (1 - k), r * 66 + (r / 3 | 0) * 10 + 29 * (1 - k), 58 * k, 58 * k, 10 * Math.min(1, k)); x.fill();
   }
   x.restore();
-  x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
-  write(`My ${y.year} in sudoku`, pad, 150, 58, 700, 620);
-  if (soFar) { x.fillStyle = '#ffffffb8'; write('So far', pad, 204, 38, 400); }
-  x.fillStyle = '#fff';
-  write(y.n.toLocaleString(), pad - 8, 480, 290, 800, 760);
-  write(y.n === 1 ? 'puzzle solved' : 'puzzles solved', pad, 552, 54, 700);
+  enter(100, () => { x.fillStyle = '#fff'; write(`My ${y.year} in sudoku`, pad, 130, 58, 700, 620); if (soFar) { x.fillStyle = soft; write('So far', pad, 182, 38, 400); } });
+  enter(350, () => {
+    const size = (font(290, 800), Math.min(290, (290 * 760) / x.measureText(y.n.toLocaleString()).width)), k = 1 + 0.07 * Math.sin(Math.PI * part(1500, 380));
+    x.fillStyle = '#fff'; x.save(); x.translate(pad - 8, 435); x.scale(k, k); font(size, 800); x.fillText(Math.round(y.n * part(450, 1150)).toLocaleString(), 0, 0); x.restore();
+    write(y.n === 1 ? 'puzzle solved' : 'puzzles solved', pad, 504, 54, 700);
+  });
   // One bar a month.
-  const max = Math.max(1, ...y.months), bw = (W - pad * 2) / 12, base = 790;
-  y.months.forEach((n, k) => {
-    const h = n ? Math.max(14, (n / max) * 150) : 6, bx = pad + k * bw;
-    x.fillStyle = n ? `oklch(78% .15 ${(hue + k * 30) % 360})` : '#ffffff30';
+  const max = Math.max(1, ...y.months), bw = (W - pad * 2) / 12, base = 712;
+  y.months.forEach((n, m) => {
+    const k = bounce(1300 + m * 70, 460), h = Math.max(0, (n ? Math.max(14, (n / max) * 140) : 6) * k), bx = pad + m * bw;
+    if (!h) return;
+    x.fillStyle = n ? `oklch(78% .15 ${(hue + m * 30) % 360})` : '#ffffff30';
     x.beginPath(); x.roundRect(bx + 8, base - h, bw - 16, h, Math.min(10, h / 2)); x.fill();
-    x.fillStyle = '#ffffffb8'; font(28, 400); x.textAlign = 'center'; x.fillText('JFMAMJJASOND'[k], bx + bw / 2, base + 40);
+    x.fillStyle = soft; font(28, 400); x.textAlign = 'center'; x.fillText('JFMAMJJASOND'[m], bx + bw / 2, base + 38); x.textAlign = 'left';
   });
-  x.textAlign = 'left';
-  facts(y, fmt).forEach(([name, value], k) => {
-    const px = pad + (k % 2) * ((W - pad * 2) / 2 + 12), py = 935 + (k >> 1) * 122;
-    x.fillStyle = '#fff'; write(value, px, py, 58, 750, (W - pad * 2) / 2 - 24);
-    x.fillStyle = '#ffffffb8'; write(name, px, py + 42, 32, 400, (W - pad * 2) / 2 - 24);
-  });
-  x.fillStyle = '#fff'; write('9×9', pad, 1300, 44, 800);
-  x.fillStyle = '#ffffffb8'; font(34, 400); x.textAlign = 'right'; x.fillText(site, W - pad, 1300);
+  facts(y, fmt).forEach(([name, value], n) => enter(2000 + n * 130, () => {
+    const px = pad + (n % 2) * (half + 12), py = 838 + (n >> 1) * 112;
+    x.fillStyle = '#fff'; write(value, px, py, 58, 750, half - 24);
+    x.fillStyle = soft; write(name, px, py + 40, 32, 400, half - 24);
+  }));
+  // Where to play it, in a strip of its own that nobody can miss.
+  const up = part(2750, 520), top = H - 210 * up;
+  x.fillStyle = '#fff'; x.fillRect(0, top, W, 210);
+  x.fillStyle = `oklch(34% .13 ${hue})`; x.textAlign = 'center';
+  write('Play 9×9 sudoku free at', W / 2, top + 66, 38, 400);
+  const pulse = 1 + 0.06 * Math.sin(Math.PI * part(3200, 400));
+  x.save(); x.translate(W / 2, top + 158); x.scale(pulse, pulse); write(site, 0, 0, 104, 800, W - 120); x.restore();
+}
+/** The finished picture, 1080 by 1350, which suits both messages and social posts. */
+export async function picture(y, opts) {
+  await load();
+  const c = Object.assign(document.createElement('canvas'), { width: WIDTH, height: HEIGHT });
+  draw(c.getContext('2d'), y, opts);
   return new Promise((ok) => c.toBlob(ok, 'image/png'));
+}
+/** Plays it out on a canvas, then keeps the lit cells twinkling for as long as it's on show. */
+export async function play(canvas, y, opts, moving) {
+  await load();
+  const x = canvas.getContext('2d');
+  if (!moving) return draw(x, y, opts);
+  let start = 0, last = 0;
+  const tick = (now) => {
+    if (!canvas.isConnected) return;
+    start ||= now;
+    const ms = now - start;
+    // Twinkling needs far fewer frames than the opening.
+    if (ms < LENGTH + 200 || now - last > 60) { last = now; draw(x, y, opts, ms); }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
