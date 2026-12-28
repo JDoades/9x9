@@ -1,6 +1,7 @@
 // A year of sudoku: the numbers, and the picture of them to share. The sums
 // don't touch the page, so tests can check them directly.
 import { LEVELS, VARIANTS } from './engine.js';
+import { streaks } from './rewards.js';
 
 const most = (list) => {
   const n = {};
@@ -14,13 +15,8 @@ export const yearsPlayed = (records) => [...new Set(records.map((r) => new Date(
 export function yearIn(year, records, daily) {
   const rs = records.filter((r) => new Date(r.at).getFullYear() === year), months = new Array(12).fill(0);
   for (const r of rs) months[new Date(r.at).getMonth()]++;
-  let streak = 0, run = 0, prev = null;
-  const days = Object.keys(daily).filter((k) => k.startsWith(`${year}-`) && Object.values(daily[k]).some((x) => x.on)).sort();
-  for (const k of days) {
-    const [y, m, d] = k.split('-').map(Number), at = Date.UTC(y, m - 1, d) / 864e5;
-    run = prev === at - 1 ? run + 1 : 1;
-    streak = Math.max(streak, run); prev = at;
-  }
+  const mine = Object.fromEntries(Object.entries(daily).filter(([k]) => k.startsWith(`${year}-`)));
+  const days = Object.keys(mine).filter((k) => Object.values(mine[k]).some((x) => x.on)), streak = streaks(mine, `${year}-12-31`).best;
   const top = Math.max(-1, ...rs.map((r) => LEVELS.findIndex((l) => l.id === r.d)));
   const diff = most(rs.map((r) => r.d)), times = rs.filter((r) => r.d === diff).map((r) => r.t);
   return { year, n: rs.length, time: rs.reduce((a, r) => a + r.t, 0), clean: rs.filter((r) => !r.m && !r.h).length, months, streak,

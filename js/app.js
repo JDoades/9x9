@@ -9,6 +9,8 @@ import { LESSONS } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 import { RELEASE } from './version.js';
+import * as rewards from './rewards.js';
+import { bossDay, bossOf } from './boss.js';
 import { yearsPlayed, yearIn, spoken, picture } from './review.js';
 import { sym, an, words, symbols, useSymbols, PACKS } from './symbols.js';
 
@@ -50,6 +52,8 @@ let badges = load('badges', {});
 let prefs = { variant: 'classic', ...load('prefs', {}) };
 let replays = load('replays', []);   // the last few finished games, move by move
 let coach = load('coach', {});
+let bosses = load('bosses', {});     // { Sunday's date: result }
+let ghosts = load('ghosts', {});     // the pace of each best game
 
 let view = 'home';
 let g = null;                 // game on screen
@@ -91,21 +95,11 @@ const resultsOn = (k) => Object.values(daily[k] || {});
 const solvedOn = (k, variant, diff) => daily[k]?.[slot(variant, diff)];
 const openDaily = (k, variant, diff) => games.find((x) => x.kind === 'daily' && x.date === k && x.variant === variant && x.diff === diff);
 
-function streaks() {
-  const on = (d) => resultsOn(dayKey(d)).some((x) => x.on);
-  const d = new Date();
-  let now = 0, best = 0, runLen = 0;
-  if (!on(d)) d.setDate(d.getDate() - 1);
-  while (on(d)) { now++; d.setDate(d.getDate() - 1); }
-  let prev = null;
-  for (const k of Object.keys(daily).filter((x) => resultsOn(x).some((y) => y.on)).sort()) {
-    const t = fromKey(k);
-    runLen = prev && Math.round((t - prev) / 864e5) === 1 ? runLen + 1 : 1;
-    best = Math.max(best, runLen);
-    prev = t;
-  }
-  return { now, best };
-}
+const streaks = () => rewards.streaks(daily, dayKey());
+/** Rewards are worked out from results, so look again whenever there's a new one. */
+const standingNow = () => rewards.standing(daily, bosses, dayKey());
+let standing = standingNow();
+const owned = (kind, v) => !rewards.UNLOCKS.some((u) => u.id === `${kind}:${v}`) || standing.open.includes(`${kind}:${v}`);
 const bestTime = (diff, variant) => records.reduce((b, r) => (r.d === diff && (!variant || r.v === variant) && r.t < b ? r.t : b), Infinity);
 
 // ---------------------------------------------------------------- feedback
@@ -188,6 +182,7 @@ function applyTheme() {
   root.dataset.theme = S.theme === 'auto' ? (darkQuery.matches ? 'night' : 'day') : S.theme;
   root.dataset.accent = S.accent;
   root.dataset.digits = S.digits;
+  fx.confetti(S.confetti);
   root.classList.toggle('still', !S.motion);
   $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
 }
@@ -218,15 +213,16 @@ function render() {
 const pageHead = (t) => `<header class="page-head"><h1>${t}</h1><button class="icon-btn" data-act="settings" aria-label="Settings">${icon('gear')}</button></header>`;
 const dots = (n) => `<span class="dots" aria-hidden="true">${Array.from({ length: 9 }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('')}</span>`;
 const filled = (x) => { let e = 0, t = 0; for (const i of topology(x.variant).cells) if (x.given[i] === '0') { t++; if (x.values[i]) e++; } return Math.round((e / t) * 100); };
-const gameTitle = (x) => x.kind === 'custom' ? 'Your puzzle' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? LESSONS[x.lesson]?.name || 'First game' : levelById(x.diff).name;
+const gameTitle = (x) => x.kind === 'boss' ? bossOf(x.date).name : x.kind === 'custom' ? 'Your puzzle' : x.kind === 'practice' ? 'Practice' : x.kind === 'tour' ? LESSONS[x.lesson]?.name || 'First game' : levelById(x.diff).name;
 function mini(x) {
   const t = topology(x.variant), w = t.n * 10, bh = w / 3;
   const s = t.cells.filter((i) => x.values[i]).map((i) => `<rect x="${colOf(i) * 10 + 1.5}" y="${rowOf(i) * 10 + 1.5}" width="7" height="7" rx="1.5" class="${x.given[i] !== '0' ? 'gv' : 'us'}"/>`).join('');
   return `<svg class="mini" viewBox="0 0 ${w} ${w}" aria-hidden="true">${s}<path d="M30 0v${w}${t.n > 6 ? `M60 0v${w}` : ''}M0 ${bh}h${w}M0 ${bh * 2}h${w}"/></svg>`;
 }
 const kinds = (act, now, opts = VARIANTS) => `<div class="seg many" role="group" aria-label="Type of sudoku">${opts.map((v) => `<button data-act="${act}" data-v="${v.id}" aria-pressed="${now === v.id}">${v.name}</button>`).join('')}</div>`;
+const lockedBtn = (id, name) => `<button data-act="locked" data-id="${id}" aria-label="${name}, locked">${icon('lock')}${name}</button>`;
 /** Emoji sudoku comes in a few sets. The choice covers every Emoji game. */
-const packs = (variant) => (variant !== 'emoji' ? '' : `<div class="seg packs" role="group" aria-label="Which emoji">${Object.entries(PACKS).map(([k, p]) => `<button data-act="pack" data-v="${k}" aria-pressed="${S.pack === k}">${p[0]} ${upper(k)}</button>`).join('')}</div><p class="hintline">${PACKS[S.pack].join(' ')}</p>`);
+const packs = (variant) => (variant !== 'emoji' ? '' : `<div class="seg packs" role="group" aria-label="Which emoji">${Object.entries(PACKS).map(([k, p]) => (owned('pack', k) ? `<button data-act="pack" data-v="${k}" aria-pressed="${S.pack === k}">${p[0]} ${upper(k)}</button>` : lockedBtn(`pack:${k}`, upper(k)))).join('')}</div><p class="hintline">${PACKS[S.pack].join(' ')}</p>`);
 /** A box for each difficulty, showing how that day's puzzle went. With `chosen`, tapping one picks it rather than playing it. */
 function dailyBoxes(k, variant, chosen) {
   const levels = levelsFor(variant);
@@ -241,6 +237,12 @@ function shareDayButton(k) {
   const n = resultsOn(k).length;
   return n ? `<button class="btn wide" data-act="shareDay" data-k="${k}">Share ${k === dayKey() ? 'today’s' : 'that day’s'} ${n > 1 ? 'results' : 'result'}</button>` : '';
 }
+/** The day's Easy, Medium and Hard in one type, on the day itself. */
+function hatLine(k, variant) {
+  const got = rewards.hatOn(daily, k, variant);
+  if (got.length === 3) return `<button class="btn wide" data-act="shareHat" data-k="${k}" data-t="${variant}">🎩 Share your hat-trick</button>`;
+  return k === dayKey() && levelsFor(variant).some((l) => l.id === 'hard') ? `<p class="hintline">🎩 Solve Easy, Medium and Hard today for a hat-trick.${got.length ? ` ${got.length} of 3 so far.` : ''}</p>` : '';
+}
 /** Medium, or if that's done, the next one up that isn't. */
 function firstPick(k, variant) {
   const ids = levelsFor(variant).map((l) => l.id), m = ids.indexOf('medium');
@@ -250,7 +252,7 @@ let pick = null; // what's chosen in the daily picker
 function dailySheet(again) {
   const { k, variant, diff } = pick, done = solvedOn(k, variant, diff), open = openDaily(k, variant, diff);
   openSheet(sheetHead('Pick your difficulty') + `${dailyBoxes(k, variant, diff)}
-    <button class="btn primary go" data-act="playPick">${icon(done ? 'tick' : 'play')}${done ? 'See your result' : open ? 'Carry on' : 'Play'}</button>${shareDayButton(k)}
+    <button class="btn primary go" data-act="playPick">${icon(done ? 'tick' : 'play')}${done ? 'See your result' : open ? 'Carry on' : 'Play'}</button>${shareDayButton(k)}${hatLine(k, variant)}
     <h3>Type of sudoku</h3>${kinds('pickKind', variant)}<p class="hintline">${variantOf(variant).blurb}</p>${packs(variant)}`);
   if (again) $(`#sheet [data-act=${again}][aria-pressed=true]`).focus({ preventScroll: true });
 }
@@ -266,12 +268,60 @@ function viewHome() {
   ${reviewCard()}
   ${standalone() ? '' : `<button class="text-btn" data-act="install">Install 9×9 to play full screen and offline</button>`}
   <button class="row card daily" data-act="daily">${icon('tabDaily')}<span class="grow"><strong>Play today’s daily</strong><span>${won ? `${won} solved today` : 'A new one at every difficulty'}</span></span>${st ? `<span class="flame" role="img" aria-label="${plural(st, 'day')} in a row">${icon('flame')}${st}</span>` : ''}${icon('next')}</button>
+  ${bossCard()}
   <h2 class="section">New puzzle</h2>
   ${kinds('variant', kind.id)}<p class="hintline">${kind.blurb}</p>${packs(kind.id)}
   <div class="list">${levelsFor(kind.id).map((l) => { const b = bestTime(l.id, kind.id), k = LEVELS.indexOf(l); return `<button class="row" data-act="newGame" data-d="${l.id}">${dots(k + 1)}
     <span class="grow"><strong>${l.name}${dailyWaiting(kind.id, l.id) ? ' <small class="tag">Daily</small>' : ''}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
   <h2 class="section">From paper</h2>
   <div class="duo"><button class="btn" data-act="scan">${icon('camera')}Scan it</button><button class="btn" data-act="create">${icon('notes')}Enter it</button></div>`;
+}
+
+// ---- the weekly boss
+
+const openBoss = (k) => games.find((x) => x.kind === 'boss' && x.date === k);
+function bossCard() {
+  const b = bossOf(bossDay()), r = bosses[b.k], open = openBoss(b.k), type = `Nightmare ${variantName(b.variant)}`;
+  return `<button class="row card boss" data-act="boss"><span class="face" aria-hidden="true">${b.face}</span><span class="grow"><strong>${b.name}</strong><span>${r ? `Beaten in ${fmt(r.t)}. A new boss comes on Sunday.` : open ? `${100 - filled(open)}% health left` : `This week’s boss. ${type}.`}</span></span>${r ? `<span class="end">${icon('tick')}</span>` : icon('next')}</button>`;
+}
+async function playBoss(again) {
+  const b = bossOf(bossDay()), open = openBoss(b.k);
+  if (!again && bosses[b.k]) return bossResult(b.k);
+  if (open) { g = open; return enterGame(); }
+  await loading(`Waking ${b.name.replace(/^The/, 'the')}`, () => takePuzzle(`boss:${b.k}`, { boss: b.k }), (p) => openGame(p, { kind: 'boss', date: b.k }));
+}
+function bossResult(k) {
+  const b = bossOf(k), r = bosses[k];
+  openSheet(`<div class="result"><p class="face big" aria-hidden="true">${b.face}</p><h2>${b.name}, beaten</h2><p class="time num">${fmt(r.t)}</p><p>${howItWent(r.m, r.h, r.p)}</p>${gridHTML(r.marks)}
+    <div class="stack"><button class="btn primary" data-act="shareBoss" data-k="${k}">Share result</button><div class="duo">${k === bossDay() ? '<button class="btn" data-act="bossAgain">Fight again</button>' : ''}<button class="btn" data-act="closeSheet">Done</button></div></div></div>`);
+  if (animated()) fx.rain(sheet);
+}
+function shareBoss(k) {
+  const b = bossOf(k), r = bosses[k];
+  if (r) share([`9×9 Weekly Boss, ${shortDay(k)}`, `${b.face} ${b.name} beaten in ${fmt(r.t)}`, scoreLine(r), '', emojiGrid(r.marks), '', `${baseURL()}#boss`].join('\n'));
+}
+
+// ---- trophies
+
+const CUP = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold' };
+const monthName = (m, how = { month: 'long' }) => fromKey(`${m}-01`).toLocaleDateString(undefined, how);
+const cup = (c) => `<span class="cup ${c || 'none'}">${icon('cup')}</span>`;
+function shelf() {
+  const now = dayKey().slice(0, 7), cur = standing.trophies.find((t) => t.month === now) || { month: now, days: 0, next: 10, nextCup: 'bronze', cup: '' }, won = standing.trophies.filter((t) => t.cup && t.month !== now).reverse();
+  return `<h2 class="section">Trophies <small>${standing.cups}</small></h2>
+  <div class="row card">${cup(cur.cup)}<span class="grow"><strong>${monthName(cur.month)}</strong><span>${plural(cur.days, 'day')} played. ${cur.next ? `${cur.next} more for ${CUP[cur.nextCup].toLowerCase()}.` : 'That’s every single day.'}</span></span></div>
+  ${won.length ? `<ul class="shelf">${won.map((t) => `<li>${cup(t.cup)}<strong>${monthName(t.month, { month: 'short', year: '2-digit' })}</strong><span>${t.days} days</span></li>`).join('')}</ul>` : ''}
+  <p class="hintline">Solve a daily on 10 days of a month for bronze, 20 for silver, and every day for gold.</p>
+  <h2 class="section">Unlocked <small>${standing.open.length} of ${rewards.UNLOCKS.length}</small></h2>
+  <ul class="badges">${rewards.UNLOCKS.map((u) => `<li class="${standing.open.includes(u.id) ? 'got' : ''}">${icon(standing.open.includes(u.id) ? 'tick' : 'lock')}<span><strong>${u.name}</strong><span>${u.how}</span></span></li>`).join('')}</ul>`;
+}
+/** Everything a win has just earned, for the result page. */
+function earned(before, after) {
+  const out = [], month = dayKey().slice(0, 7), was = before.trophies.find((t) => t.month === month)?.cup, now = after.trophies.find((t) => t.month === month);
+  if (now?.cup && now.cup !== was) out.push({ art: cup(now.cup), name: `${CUP[now.cup]} trophy`, how: `${plural(now.days, 'day')} played in ${monthName(month)}` });
+  if (after.streak.savers > before.streak.savers) out.push({ art: icon('shield'), name: 'Streak saver', how: 'If you miss a day, this keeps your streak going' });
+  for (const u of rewards.UNLOCKS) if (after.open.includes(u.id) && !before.open.includes(u.id)) out.push({ art: icon('tick'), name: `${u.name} unlocked`, how: u.id.startsWith('pack') ? 'Pick it when you play Emoji' : 'Pick it in Settings, under Appearance' });
+  return out;
 }
 
 // ---- year in review
@@ -310,19 +360,20 @@ function viewDaily() {
   day = day && day <= today ? day : today;
   month ||= new Date(now.getFullYear(), now.getMonth(), 1);
   const y = month.getFullYear(), m = month.getMonth(), lead = (new Date(y, m, 1).getDay() + 6) % 7;
-  const days = new Date(y, m + 1, 0).getDate(), s = streaks();
+  const days = new Date(y, m + 1, 0).getDate(), s = streaks(), saved = new Set(s.saved);
   let cells = '<i></i>'.repeat(lead);
   for (let d = 1; d <= days; d++) {
     const k = dayKey(new Date(y, m, d)), rs = resultsOn(k), open = games.some((x) => x.kind === 'daily' && x.date === k);
-    cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''}
-      aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} solved` : open ? ', in progress' : ''}">${d}</button>`;
+    cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${saved.has(k) ? 'saved' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''}
+      aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} solved` : open ? ', in progress' : ''}${saved.has(k) ? ', streak saved' : ''}">${d}</button>`;
   }
   const nextOff = y === now.getFullYear() && m === now.getMonth();
   app.innerHTML = pageHead('Daily') + `
   <div class="day-head"><p>${day === today ? 'Today' : 'Looking back at'}</p><h2>${niceDay(day)}</h2></div>
   ${kinds('variant', prefs.variant)}<div class="gap"></div>${packs(prefs.variant)}${dailyBoxes(day, prefs.variant)}
-  ${shareDayButton(day)}
+  ${shareDayButton(day)}${hatLine(day, prefs.variant)}
   <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies solved</dt><dd>${Object.keys(daily).reduce((a, k) => a + resultsOn(k).length, 0)}</dd></div></dl>
+  <div class="row card savers">${icon('shield')}<span class="grow"><strong>${plural(s.savers, 'streak saver')}</strong><span>${s.savers ? 'Used by itself if you miss a day.' : 'Keeps your streak going if you miss a day.'} ${s.toSaver ? `${plural(s.toSaver, 'more day')} in a row earns ${s.savers ? 'another' : 'one'}.` : 'That’s the most you can hold.'}</span></span></div>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon-btn flip" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('back')}</button></div>
   <div class="cal"><b>M</b><b>T</b><b>W</b><b>T</b><b>F</b><b>S</b><b>S</b>${cells}</div>
@@ -342,6 +393,7 @@ function viewStats() {
   <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${r.id && replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}<button class="icon-btn" data-act="shareRecord" data-n="${records.indexOf(r)}" aria-label="Share this ${levelById(r.d).name}">${icon('share')}</button></li>`).join('')}</ul>`
     : '<p class="empty">Nothing here yet. Finish a puzzle and your times will show up.</p>'}
   ${records.length ? `<button class="btn wide" data-act="review">Your ${yearsPlayed(records)[0]} in sudoku</button>` : ''}
+  ${shelf()}
   <h2 class="section">Badges <small>${Object.keys(badges).length} of ${BADGES.length}</small></h2>
   <ul class="badges">${BADGES.map((b) => `<li class="${badges[b.id] ? 'got' : ''}">${dots(badges[b.id] ? 9 : 0)}<span><strong>${b.name}</strong><span>${b.how}</span></span></li>`).join('')}</ul>`;
 }
@@ -469,8 +521,19 @@ function openGame(p, extra = {}) {
     undo: [], redo: [], t: 0, mistakes: 0, hints: 0, checks: 0, poss: S.possDefault, possAll: S.possAll, usedPoss: false, marks: new Array(topology(p.variant).n).fill(0),
     ...extra,
   };
+  g.ghost = g.beat ? { t: g.beat.t, pace: g.beat.pace || null, friend: true } : ranked() && g.kind !== 'boss' ? myGhost(g.variant, g.diff) : null;
   enterGame();
-  if (animated() && g.kind !== 'tour') clockFrom = performance.now() + fx.deal($('#board'), cellEls, topo().cells, g.values, g.kind === 'daily');
+  if (animated() && g.kind !== 'tour') clockFrom = performance.now() + fx.deal($('#board'), cellEls, topo().cells, g.values, big());
+}
+/** Dailies and bosses get the big animations. */
+const big = () => g.kind === 'daily' || g.kind === 'boss';
+/** The best game so far of this kind, to race against. */
+function myGhost(variant, diff) {
+  const t = bestTime(diff, variant), kept = ghosts[slot(variant, diff)];
+  if (t === Infinity || t < 1) return null;
+  if (kept?.t === t) return kept;
+  const best = records.find((r) => r.v === variant && r.d === diff && r.t === t), film = best?.id && replays.find((x) => x.id === best.id);
+  return { t, pace: film ? rewards.paceOf(film) : null };
 }
 function enterGame() {
   sel = new Set(); cursor = -1; lock = 0; mode = 'digit'; hint = null; paused = false; busy = false; flagged = new Set();
@@ -500,7 +563,8 @@ const poolKey = (k, variant, diff) => `daily:${k}:${slot(variant, diff)}`;
 const topUp = (kind = prefs.variant) => setTimeout(() => {
   const k = dayKey(), fresh = (v) => levelsFor(v).map((l) => ({ key: slot(v, l.id), args: { variant: v, diff: l.id } }));
   fillPool([...levelsFor(kind).filter((l) => dailyWaiting(kind, l.id)).map((l) => ({ key: poolKey(k, kind, l.id), args: dailyArgs(k, kind, l.id) })), ...fresh(kind),
-    ...(kind === 'classic' ? [] : fresh('classic'))], (key) => key.startsWith('daily:') && !key.startsWith(`daily:${k}:`));
+    ...(bosses[bossDay()] || openBoss(bossDay()) ? [] : [{ key: `boss:${bossDay()}`, args: { boss: bossDay() } }]),
+    ...(kind === 'classic' ? [] : fresh('classic'))], (key) => (key.startsWith('daily:') && !key.startsWith(`daily:${k}:`)) || (key.startsWith('boss:') && key !== `boss:${bossDay()}`));
 }, 1200);
 
 let cameFrom = 'home';
@@ -521,7 +585,7 @@ function viewGame() {
   <header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>${gameTitle(g)}</strong><span id="sub"></span></div>
     <button class="clock num" id="clock" data-act="pause" ${S.timer ? '' : 'hidden'}></button>
-    <button class="icon-btn" data-act="menu" aria-label="Game menu">${icon('more')}</button></header>
+    <button class="icon-btn" data-act="menu" aria-label="Game menu">${icon('more')}</button><div class="race ${g.kind === 'boss' ? 'health' : ''}" id="race" role="img" hidden><i></i><b aria-hidden="true">${g.kind === 'boss' ? bossOf(g.date).face : '👻'}</b></div></header>
   <div class="board-wrap">${boardHTML(g.variant, g.cages)}<button id="cover" data-act="pause" hidden>${icon('play')}<strong>Paused</strong><span>Tap to carry on</span></button></div>
   <div class="controls" id="controls"></div></div>`;
   bindBoard();
@@ -628,6 +692,7 @@ function paint() {
   const bits = [];
   if (g.kind === 'daily') bits.push(fromKey(g.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
   if (g.kind === 'practice') bits.push(techName(g.practice));
+  if (g.kind === 'boss') bits.push(levelById(g.diff).name);
   if (g.beat) bits.push(`Beat ${fmt(g.beat.t)}`);
   if (g.variant !== 'classic') bits.push(variantName(g.variant));
   if (S.errors === 'answers' && (g.mistakes || S.limit)) bits.push(S.limit && !g.noLimit ? `${g.mistakes} of ${S.limit} mistakes` : plural(g.mistakes, 'mistake'));
@@ -798,11 +863,11 @@ const far = (a, b) => Math.hypot(rowOf(a) - rowOf(b), colOf(a) - colOf(b));
 const FINISHED = [[523, 659, 784], [659, 784, 1047], [784, 1047, 1319]];
 function celebrateLines(i, full, right) {
   const t = topo(), same = t.cells.filter((c) => g.values[c] === g.values[i]);
-  for (const cells of full) fx.ripple(cellEls, cells, i, far, g.kind === 'daily');
-  if (g.kind === 'daily' && same.length === t.n && same.every(right)) fx.hop(cellEls, same);
+  for (const cells of full) fx.ripple(cellEls, cells, i, far, big());
+  if (big() && same.length === t.n && same.every(right)) fx.hop(cellEls, same);
 }
 function afterMove(i, wrong) {
-  if (animated() && !isBad(i)) fx.land(cellEls[i], g.kind === 'daily');
+  if (animated() && !isBad(i)) fx.land(cellEls[i], big());
   if (g.values.every(Boolean)) {
     if (g.values.every((v, k) => v === +g.solution[k])) return win();
     if (S.errors !== 'answers') toast('The board’s full, but something isn’t right.', { label: 'Show me', run: check });
@@ -810,7 +875,7 @@ function afterMove(i, wrong) {
   }
   if (!wrong) {
     const t = topo(), right = (c) => g.values[c] === +g.solution[c], full = t.unitsOf[i].map((ui) => t.units[ui].cells).filter((cells) => cells.every(right));
-    if (g.kind === 'daily' && full.length) tone(FINISHED[Math.min(full.length, FINISHED.length) - 1], 0.16, 0.08, 0.1);
+    if (big() && full.length) tone(FINISHED[Math.min(full.length, FINISHED.length) - 1], 0.16, 0.08, 0.1);
     if (animated()) celebrateLines(i, full, right);
   }
   if (S.autoFinish && !g.offered && g.kind !== 'tour' && g.values.every((v, k) => !v || v === +g.solution[k])) {
@@ -830,7 +895,7 @@ async function finish() {
     if (g !== mine || view !== 'game') { busy = false; return; }
     edit(() => (g.values[i] = +g.solution[i]), 2);
     paint();
-    if (animated()) { fx.land(cellEls[i], g.kind === 'daily'); await new Promise((r) => setTimeout(r, 70)); }
+    if (animated()) { fx.land(cellEls[i], big()); await new Promise((r) => setTimeout(r, 70)); }
   }
   busy = false;
   if (g.values.every((v, k) => v === +g.solution[k])) win(); else { saveGame(); paint(); }
@@ -873,15 +938,16 @@ function check() {
 }
 
 // Practice, typed-in, revealed and repeated puzzles stay out of the stats.
-const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || g.kind === 'daily');
+const ranked = () => !g.revealed && !g.replay && (g.kind === 'normal' || g.kind === 'daily' || g.kind === 'boss');
 function win() {
   g.done = true; g.tour = null; hint = null; won = null;
   games = games.filter((x) => x.id !== g.id);
   save('games', games);
   lock = 0; sel = new Set(); cursor = -1; hideToast(); render();
-  const grand = g.kind === 'daily' && !g.revealed && animated(), cheer = () => { buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11); };
+  const grand = big() && !g.revealed && animated(), cheer = () => { buzz([20, 60, 20, 60, 60]); tone([523, 659, 784, 1047], 0.22, 0.11); };
   if (!grand) cheer();
-  let note = '', fresh = [];
+  let note = '', fresh = [], hat = false;
+  const before = standing;
   const t = Math.floor(g.t), help = g.hints + g.checks;
   if (!g.revealed && g.log?.length > 5 && g.kind !== 'practice' && g.kind !== 'tour') {
     const { id, variant, diff, given, solution, cages, log } = g;
@@ -898,20 +964,27 @@ function win() {
     if (g.kind === 'daily' && !solvedOn(g.date, g.variant, g.diff)) {
       (daily[g.date] ||= {})[slot(g.variant, g.diff)] = { t, on: g.date === dayKey(), m: rec.m, h: rec.h, p: rec.p, marks: g.marks };
       save('daily', daily);
+      hat = g.date === dayKey() && rewards.HAT.includes(g.diff) && rewards.hatOn(daily, g.date, g.variant).length === 3;
     }
+    if (g.kind === 'boss' && !bosses[g.date]) { bosses[g.date] = { t, m: rec.m, h: rec.h, p: rec.p, marks: g.marks }; save('bosses', bosses); }
+    if (t > 0 && t <= bestTime(g.diff, g.variant)) { const pace = rewards.paceOf({ given: g.given, log: g.log, t }); if (pace) { ghosts[slot(g.variant, g.diff)] = { t, pace }; save('ghosts', ghosts); } }
+    standing = standingNow();
     note = prev === Infinity ? `Your first ${levelById(g.diff).name}${g.variant !== 'classic' ? ` ${variantName(g.variant)}` : ''}.` : t < prev ? `A new best, ${fmt(prev - t)} quicker than before.` : `Your best is ${fmt(prev)}.`;
-    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.diff), streak: streaks().now, small: topo().n < 9,
+    const sum = { n: records.length, last: { ...rec, clean: !rec.m && !rec.h }, rank: LEVELS.findIndex((l) => l.id === g.diff), streak: streaks().now, small: topo().n < 9, hat, bosses: standing.bosses,
       variants: new Set(records.map((x) => x.v)).size, diffs: new Set(records.map((x) => x.d)).size,
       sweep: g.kind === 'daily' && levelsFor(g.variant).every((l) => solvedOn(g.date, g.variant, l.id)) };
     fresh = BADGES.filter((b) => !badges[b.id] && b.ok(sum));
     fresh.forEach((b) => (badges[b.id] = Date.now()));
     if (fresh.length) save('badges', badges);
+    fresh = [...earned(before, standing), ...fresh];
+    if (hat) fresh.unshift({ art: '<span class="face">🎩</span>', name: 'Hat-trick!', how: 'Easy, Medium and Hard, all in one day' });
   }
   const mine = g, from = g.log?.at(-1)?.[1] ?? 40;
-  const result = () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh }; paint(); resultSheet(note, fresh, grand); };
-  if (grand) return fx.celebrate($('#board'), cellEls, topo().cells, g.values, from, far, {
-    ready: result, burst: cheer, step: (k) => { buzz(12); tone([[262, 294, 330, 349, 392, 440, 494, 523, 587][k]], 0.16); },
-  });
+  const result = () => { if (g !== mine || view !== 'game') return; won = { game: g, note, fresh, hat, stuck: ['tour', 'practice'].includes(g.kind) || g.revealed || !g.log?.length ? null : stuckMoments(g, 1)[0] }; paint(); resultSheet(note, fresh, grand); };
+  const show = {
+    hats: hat, ready: result, burst: cheer, step: (k) => { buzz(12); tone([[262, 294, 330, 349, 392, 440, 494, 523, 587][k]], 0.16); },
+  };
+  if (grand) return g.kind === 'boss' ? fx.slay($('#board'), cellEls, topo().cells, g.values, bossOf(g.date).face, show) : fx.celebrate($('#board'), cellEls, topo().cells, g.values, from, far, show);
   if (animated()) fx.wave(cellEls, topo().cells, from, far);
   setTimeout(result, animated() ? 750 : 100);
 }
@@ -928,23 +1001,29 @@ function dailyResult(k, variant, diff) {
     ${id && replays.some((x) => x.id === id) ? `<div class="duo">${btn('replayDaily', 'Watch it back', `data-id="${id}"`)}${again}</div>${done}` : `<div class="duo">${again}${done}</div>`}</div></div>`);
   if (animated()) fx.rain(sheet);
 }
+/** Where they stopped for longest, what would have got them moving, and a way to practise it. */
+function stuckCard({ at, wait, step }) {
+  const can = !NO_PRACTICE.includes(step.key), left = topo().cells.filter((i) => !boardAt(g, at)[i]).length;
+  return `<div class="won stuck"><span><strong>Your sticking point</strong><span>You paused for ${fmt(wait)} with ${left} to go. The move to find was ${inText(step.key)}.</span>
+    <span class="duo">${replays.some((x) => x.id === g.id) ? `<button class="btn small" data-act="seeStuck" data-n="${at}">See the moment</button>` : ''}<button class="btn small" data-act="${can ? 'practise' : 'watch'}" data-k="${step.key}">${can ? 'Practise it' : 'Watch how'}</button></span></span></div>`;
+}
 function resultSheet(note, fresh, grand) {
-  const { kind } = g, name = levelById(g.diff).name, tip = weakest(coach, 99).find((w) => g.asked?.[w.key] && !NO_PRACTICE.includes(w.key));
+  const stuck = won?.game === g && won.stuck, { kind } = g, name = levelById(g.diff).name, tip = weakest(coach, 99).find((w) => g.asked?.[w.key] && !NO_PRACTICE.includes(w.key));
   const btn = (act, text, main, data = '') => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${data}>${text}</button>`;
-  const buttons = kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
-    : kind === 'daily' ? [solvedOn(g.date, g.variant, g.diff) ? btn('shareResult', ranked() ? 'Share result' : 'Share your first result', ranked()) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
+  const buttons = kind === 'boss' ? [btn('shareResult', 'Share result', 1)] : kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
+    : kind === 'daily' ? [solvedOn(g.date, g.variant, g.diff) ? btn('shareResult', ranked() ? 'Share result' : 'Share your first result', ranked()) : '', won?.hat ? btn('shareHat', '🎩 Share your hat-trick', 0, `data-k="${g.date}" data-t="${g.variant}"`) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
       : g.beat && !g.revealed ? [btn('shareResult', 'Share result', 1), btn('again', `New ${name}`)]
         : kind === 'tour' ? [btn('again', 'Play a Beginner puzzle', 1), g.lesson === 'tools' ? '' : btn('tour', 'Learn tricks, notes and hints', 0, 'data-k="tools"')]
         : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed ? '' : btn('shareResult', 'Share result')];
-  openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here’s the answer' : kind === 'tour' ? 'You did it!' : 'Solved'}</h2>
+  openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here’s the answer' : kind === 'boss' ? `${bossOf(g.date).name}, beaten` : kind === 'tour' ? 'You did it!' : 'Solved'}</h2>
     ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${howItWent(g.mistakes, g.hints, g.usedPoss)}</p>`}
     ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
     ${!g.revealed && g.marks && (ranked() || ['normal', 'custom', 'challenge'].includes(kind)) ? gridHTML(g.marks) : ''}
-    ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
-    ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
+    ${fresh.map((b) => `<div class="won">${b.art || dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
+    ${stuck ? stuckCard(stuck) : tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
     <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${kind === 'tour' && g.lesson !== 'tools' && !g.revealed ? btn('shareFirst', 'Share') : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
-  if (kind === 'daily' && !g.revealed && animated()) fx.rain(sheet);
+  if (big() && !g.revealed && animated()) fx.rain(sheet);
 }
 
 // ---- hints
@@ -1222,7 +1301,20 @@ setInterval(() => {
   tickLabel();
   if (++ticks % 20 === 0) saveGame();
 }, 500);
+/** The line under the title: how far you are, and how far the ghost was by now. For a boss, its health. */
+function race() {
+  const el = $('#race'), boss = g.kind === 'boss';
+  if (!el) return;
+  el.hidden = g.done || !(boss || (g.ghost && S.ghost && S.timer));
+  if (el.hidden) return;
+  const me = filled(g), them = boss ? 100 - me : Math.round(rewards.ghostAt(g.ghost, g.t) * 1000) / 10, key = `${me} ${them}`;
+  if (el._s === key) return;
+  el._s = key;
+  el.style.setProperty('--me', `${boss ? them : me}%`); el.style.setProperty('--them', `${them}%`);
+  el.setAttribute('aria-label', boss ? `${them}% health left` : `You’ve filled ${me}%. ${g.ghost.friend ? 'Your friend' : 'Your best game'} was at ${Math.round(them)}% by now.`);
+}
 function tickLabel() {
+  race();
   const c = $('#clock');
   if (!c || c.hidden) return;
   const s = fmt(g.t);
@@ -1329,10 +1421,11 @@ async function share(text, url = '') {
   try { await navigator.clipboard.writeText(`${text} ${url}`.trim()); toast('Copied. Paste it anywhere.'); } catch { toast('Sharing isn’t available in this browser.'); }
 }
 const emojiGrid = (marks) => (marks.length === 6 ? [0, 2, 4] : [0, 3, 6]).map((r, _, a) => marks.slice(r, r + a[1]).map((m) => (m & 2 ? '🟥' : m & 1 ? '🟨' : m & 4 ? '🟦' : '🟩')).join('')).join('\n');
+const scoreLine = ({ m, h, p, streak = 0 }) => [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', p ? `🟦 Possibles${m || h ? '' : ', no mistakes, no hints'}` : !m && !h ? '✨ No mistakes, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  ');
 /** Spoiler-free: one square per 3×3 box, and no numbers from the grid. */
 function resultText({ title, diff, variant, t, m, h, p, marks, streak = 0, dare = '' }, url) {
   return [title, `${levelById(diff).name}${variant !== 'classic' ? ` ${variantName(variant)}` : ''} in ${fmt(t)}`,
-    [m ? `❌ ${m}` : '', h ? `💡 ${h}` : '', p ? `🟦 Possibles${m || h ? '' : ', no mistakes, no hints'}` : !m && !h ? '✨ No mistakes, no hints' : '', streak > 1 ? `🔥 ${streak}` : ''].filter(Boolean).join('  '),
+    scoreLine({ m, h, p, streak }),
     ...(marks ? ['', emojiGrid(marks), ''] : ['']), ...(dare ? [dare] : []), url].join('\n');
 }
 const shortDay = (k) => fromKey(k).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -1340,6 +1433,11 @@ const dayTitle = (k) => `9×9 Daily, ${shortDay(k)}`;
 function shareDaily(k, variant, diff) {
   const r = solvedOn(k, variant, diff);
   if (r) share(resultText({ title: dayTitle(k), diff, variant, t: r.t, m: r.m || 0, h: r.h || 0, p: r.p, marks: r.marks, streak: r.on ? streaks().now : 0 }, `${baseURL()}#daily=${k}.${diff}${variant === 'classic' ? '' : `.${variant}`}`));
+}
+/** Three results, with their grids side by side. */
+function shareHat(k, variant) {
+  const rs = rewards.HAT.map((d) => ({ d, r: solvedOn(k, variant, d) })), st = streaks().now, rows = rs.map(({ r }) => (r.marks ? emojiGrid(r.marks).split('\n') : null));
+  share([`9×9 Hat-trick 🎩 ${shortDay(k)}`, ...(variant === 'classic' ? [] : [variantName(variant)]), rs.map(({ d, r }) => `${levelById(d).name} ${fmt(r.t)}`).join(', '), ...(st > 1 && k === dayKey() ? [`🔥 ${st}`] : []), ...(rows.every(Boolean) ? ['', ...rows[0].map((_, n) => rows.map((r) => r[n]).join(' ')), ''] : []), `${baseURL()}#daily`].join('\n'));
 }
 /** One result shares in full. Several share as a list. */
 function shareDay(k) {
@@ -1351,13 +1449,14 @@ function shareDay(k) {
 const puzzleLink = (x, extra = '') => `${baseURL()}#p=${topology(x.variant).cells.map((i) => x.given[i]).join('')}&v=${x.variant}${x.cages ? `&k=${packCages(x.cages)}` : ''}${extra}`;
 function shareResult() {
   if (g.kind === 'daily') return shareDaily(g.date, g.variant, g.diff);
+  if (g.kind === 'boss') return shareBoss(g.date);
   const t = Math.floor(g.t), h = g.hints + g.checks;
   const mine = { diff: g.diff, variant: g.variant, t, m: g.mistakes, h, p: g.usedPoss, marks: g.marks };
   if (g.beat) return share(resultText({ ...mine, title: t < g.beat.t ? `I beat your ${fmt(g.beat.t)}! 🏆` : t === g.beat.t ? 'Dead heat! 🤝' : `Your ${fmt(g.beat.t)} still wins 👏` }, baseURL()));
   dare(mine, g);
 }
 /** A result with the puzzle to try, if there's still a copy of it. */
-const dare = (r, puzzle) => share(resultText({ ...r, title: '9×9 Sudoku', dare: puzzle && 'Can you beat that?' }, puzzle ? puzzleLink(puzzle, `&c=${Math.max(1, r.t)}.${r.h}`) : baseURL()));
+const dare = (r, puzzle, pace = puzzle?.log ? rewards.packPace(rewards.paceOf({ ...puzzle, t: Math.max(1, r.t) })) : '') => share(resultText({ ...r, title: '9×9 Sudoku', dare: puzzle && 'Can you beat that?' }, puzzle ? puzzleLink(puzzle, `&c=${Math.max(1, r.t)}.${r.h}${pace ? `.${pace}` : ''}`) : baseURL()));
 /** One of the recent games on the Stats page. */
 function shareRecord(r) {
   if (r.k && solvedOn(r.k, r.v, r.d)) return shareDaily(r.k, r.v, r.d);
@@ -1382,6 +1481,7 @@ function readHash() {
   if (!h) return;
   try { history.replaceState(null, '', baseURL()); } catch {}
   if (h === 'daily') return go('daily');
+  if (h === 'boss') return playBoss();
   if (h === 'continue') return games[0] && actions.resume({ id: games[0].id });
   const q = new URLSearchParams(h);
   if (q.has('daily')) {
@@ -1393,8 +1493,8 @@ function readHash() {
   if (!q.has('p')) return;
   const v = VARIANTS.some((x) => x.id === q.get('v')) ? q.get('v') : 'classic', cages = v === 'killer' ? unpackCages(q.get('k')) : undefined, vals = readGrid(q.get('p'), v);
   if (!vals || cages === null) return toast('That puzzle link is incomplete.');
-  const [t, hints = 0] = (q.get('c') || '').split('.').map(Number);
-  if (t > 0 && t < 1e5) vet(vals, v, cages, (p) => challenge(p, { t: Math.floor(t), h: Math.min(999, Math.max(0, Math.floor(hints) || 0)) }));
+  const said = (q.get('c') || '').split('.'), [t, hints = 0] = said.map(Number);
+  if (t > 0 && t < 1e5) vet(vals, v, cages, (p) => challenge(p, { t: Math.floor(t), h: Math.min(999, Math.max(0, Math.floor(hints) || 0)), pace: rewards.unpackPace(said[2]) }));
   else playCustom(vals, v, cages);
 }
 addEventListener('hashchange', readHash);
@@ -1474,9 +1574,10 @@ function settings() {
   ${pick('pad', 'Number pad', [['row', 'One row'], ['grid', '3×3']])}${sw('counts', 'Show how many are left')}
   <h3>Highlighting</h3>${sw('hlPeers', 'Row, column and box')}${sw('hlSame', 'Matching numbers')}${sw('hlNotes', 'Matching notes')}
   <h3>Appearance</h3>${pick('theme', 'Theme', [['auto', 'Auto'], ['day', 'Day'], ['paper', 'Paper'], ['night', 'Night'], ['black', 'Black']])}
-  <div class="set col"><span>Pen colour</span><div class="inks" role="group" aria-label="Pen colour">${['blue', 'green', 'purple', 'pink', 'orange'].map((a) => `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${upper(a)}"><b>9</b></button>`).join('')}</div></div>
-  ${pick('digits', 'Number size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']])}${sw('motion', 'Animations')}
-  <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sounds', 'Sounds')}
+  <div class="set col"><span>Pen colour</span><div class="inks" role="group" aria-label="Pen colour">${['blue', 'green', 'purple', 'pink', 'orange', 'red', 'teal', 'gold'].map((a) => !owned('accent', a) ? `<button data-act="locked" data-id="accent:${a}" data-accent="${a}" aria-label="${upper(a)}, locked">${icon('lock')}</button>` : `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${upper(a)}"><b>9</b></button>`).join('')}</div></div>
+  ${pick('digits', 'Number size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']])}
+  <div class="set col"><span>Confetti</span><div class="seg many" role="group" aria-label="Confetti">${['paper', 'hearts', 'stars', 'snow', 'ghosts'].map((c) => owned('confetti', c) ? `<button data-act="pick" data-k="confetti" data-v="${c}" aria-pressed="${S.confetti === c}">${upper(c)}</button>` : lockedBtn(`confetti:${c}`, upper(c))).join('')}</div></div>${sw('motion', 'Animations')}
+  <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('ghost', 'Race your best game', 'A ghost shows how far you’d got by now. Needs the timer.')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sounds', 'Sounds')}
   <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}
   <button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
   <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
@@ -1491,6 +1592,9 @@ const actions = {
   go: (d) => go(d.v), settings, closeSheet,
   pack: (d) => { S.pack = d.v; saveSettings(); if (sheetOpen()) dailySheet('pack'); else { render(); $('[data-act=pack][aria-pressed=true]')?.focus({ preventScroll: true }); } },
   variant: (d) => { prefs.variant = d.v; savePrefs(); render(); topUp(); },
+  boss: () => playBoss(), bossAgain: () => { closeSheet(); playBoss(true); }, shareBoss: (d) => shareBoss(d.k), shareHat: (d) => shareHat(d.k, d.t),
+  locked: (d) => { const u = rewards.UNLOCKS.find((x) => x.id === d.id); toast(`${u.name}: ${u.how[0].toLowerCase()}${u.how.slice(1)} to unlock it.`); },
+  seeStuck: (d) => { openReplay(g.id, 'result'); film.playing = false; seek(+d.n); },
   review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster,
   statVariant: (d) => { statVariant = d.v; render(); },
   newGame: (d) => newGame(d.d),

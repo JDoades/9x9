@@ -6,6 +6,9 @@ export const PACKS = {
   animals: ['🐸', '🦊', '🐼', '🐷', '🐥', '🐳', '🦄', '🐙', '🐵'],
   food: ['🍓', '🍋', '🥦', '🍇', '🥕', '🍩', '🍟', '🍙', '🍕'],
   silly: ['💩', '👽', '🎃', '😈', '🤡', '🌵', '💎', '⭐', '🚨'],
+  // These two are won. See rewards.js.
+  garden: ['🌻', '🍀', '🍄', '🌵', '🦋', '🐞', '🐝', '🌸', '🐌'],
+  space: ['🌍', '🌙', '🚀', '🛸', '👾', '🌈', '🔭', '🪐', '🌞'],
 };
 export let symbols = 'numbers';
 let set = null;

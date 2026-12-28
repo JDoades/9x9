@@ -6,6 +6,9 @@ import { sym, symbols } from './symbols.js';
 
 /** Nine colours round the wheel, one for each digit. */
 const shade = (k) => `oklch(70% .19 ${(k * 40 + 258) % 360})`;
+let glyphs = null;
+/** What confetti is made of: paper, or paper with some of these mixed in. */
+export const confetti = (name) => { glyphs = { hearts: ['❤️', '💛', '💙', '💜'], stars: ['⭐', '🌟', '✨'], snow: ['❄️', '⛄', '☃️'], ghosts: ['👻'] }[name] || null; };
 const rand = (a, b) => a + Math.random() * (b - a);
 const digitOf = (el) => el?.querySelector('b');
 
@@ -115,6 +118,8 @@ export function celebrate(board, els, cells, vals, from, far, on) {
     }
     pop(mx, my, 150, 0, 1000);
     cannons(60);
+    // A hat-trick earns hats.
+    if (on.hats) for (let k = 0; k < 34; k++) bits.push({ ...scrap(rand(0, w), h + rand(20, 260), rand(-120, 120), -rand(900, 1750)), glyph: '🎩', digit: 0, size: rand(26, 58) });
     show.play();
   });
   // Three more, up above the board, while the numbers come home.
@@ -136,6 +141,53 @@ export function celebrate(board, els, cells, vals, from, far, on) {
   const began = performance.now(), skip = () => performance.now() - began > 500 && later(0, result);
   addEventListener('click', skip, true);
   stopShow = () => { timers.forEach(clearTimeout); live.forEach((a) => a.cancel()); removeEventListener('click', skip, true); show.end(); stopShow = null; };
+}
+
+/**
+ * The end of a weekly boss. It looms over the board, takes a hit from each
+ * number in turn, then goes up in smoke. Calls the same functions as celebrate.
+ */
+export function slay(board, els, cells, vals, face, on) {
+  stop();
+  const show = overlay(), { bits, width: w, height: h } = show, r = board.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, timers = [], live = [];
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms)), move = (el, frames, opts) => { const a = el.animate(frames, opts); live.push(a); return a; };
+  const foe = document.createElement('div'), size = r.width * 0.6;
+  foe.className = 'foe'; foe.setAttribute('aria-hidden', 'true'); foe.textContent = face;
+  foe.style.cssText = `left:${x}px;top:${y}px;font-size:${size}px`;
+  document.body.append(foe);
+  const spray = (many, v, extra = {}) => { for (let k = 0; k < many; k++) { const a = rand(0, Math.PI * 2), s = rand(0.2, 1) * v; bits.push({ ...scrap(x, y, Math.cos(a) * s, Math.sin(a) * s - v * 0.3), ...extra }); } show.play(); };
+  for (const i of cells) move(els[i], [{}, { filter: 'brightness(.45)' }], { duration: 300, fill: 'forwards' });
+  move(foe, [{ transform: 'translate(-50%,-50%) scale(0) rotate(-20deg)' }, { transform: 'translate(-50%,-50%) scale(1.15)', offset: 0.7 }, { transform: 'translate(-50%,-50%)' }], { duration: 460, easing: 'ease-out' });
+  let at = 620;
+  for (let d = 1; d <= 9; d++) {
+    const from = els[cells.find((i) => vals[i] === d)].getBoundingClientRect();
+    later(at, () => {
+      const n = document.createElement('b'); n.className = 'shot'; n.textContent = sym(d); n.style.color = shade(d); foe.after(n);
+      const fly = move(n, [{ transform: `translate(${from.x}px,${from.y}px) scale(1)` }, { transform: `translate(${x - 20}px,${y - 30}px) scale(2.4) rotate(${d % 2 ? 40 : -40}deg)` }], { duration: 190, easing: 'ease-in' });
+      fly.onfinish = fly.oncancel = () => n.remove();
+      later(190, () => {
+        on.step(d - 1); spray(12, 420, { fill: shade(d) });
+        const s = 1 - d * 0.045, lean = d % 2 ? 9 : -9;
+        move(foe, [{ transform: `translate(${lean * 2 - 100 / 2}%,-54%) scale(${s * 0.86}) rotate(${lean * 1.6}deg)`, filter: 'brightness(2.2)' }, { transform: `translate(-50%,-50%) scale(${s})`, filter: 'none' }], { duration: 210, easing: 'ease-out', fill: 'forwards' });
+      });
+    });
+    at += 270 - d * 14;
+  }
+  later(at + 260, () => move(foe, [{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: 'translate(-46%,-50%) scale(.75) rotate(8deg)' }, { transform: 'translate(-54%,-50%) scale(.9) rotate(-8deg)' }, { transform: 'translate(-50%,-50%) scale(1.5)', filter: 'brightness(3)' }], { duration: 420, fill: 'forwards' }));
+  later(at + 680, () => {
+    foe.remove(); on.burst();
+    live.splice(0).forEach((a) => a.cancel());
+    spray(170, 1150); spray(14, 700, { glyph: '💥', size: 44 });
+    for (const side of [0, 1]) for (let k = 0; k < 60; k++) bits.push(scrap(side ? w + 10 : -10, h * rand(0.5, 0.85), (side ? -1 : 1) * rand(120, 900), -rand(500, 1450)));
+    for (const i of cells) move(digitOf(els[i]), [{ opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1.3)', offset: 0.6 }, { opacity: 1, transform: 'none' }], { duration: 520, delay: Math.hypot((i % 9) - 4, ((i / 9) | 0) - 4) * 60, fill: 'backwards', easing: 'ease-out' });
+  });
+  let shown = false;
+  const tidy = () => { removeEventListener('click', skip, true); timers.forEach(clearTimeout); live.splice(0).forEach((a) => a.cancel()); foe.remove(); };
+  const result = () => { if (shown) return; shown = true; tidy(); on.ready(); show.play(true); };
+  later(at + 1950, result);
+  const began = performance.now(), skip = () => performance.now() - began > 500 && later(0, result);
+  addEventListener('click', skip, true);
+  stopShow = () => { tidy(); show.end(); stopShow = null; };
 }
 
 /**
@@ -177,7 +229,7 @@ export function rain(sheet) {
 }
 
 /** One piece of confetti, in digit `d`'s colour or any. `sink` is how fast it ends up falling. */
-const scrap = (x, y, vx, vy, d) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.3, fill: shade(d || (Math.random() * 9) | 0), drag: rand(0.6, 1.5), sink: 260 });
+const scrap = (x, y, vx, vy, d) => ({ x, y, vx, vy, turn: rand(0, 6), spin: rand(-6, 6), flip: rand(0, 6), size: rand(7, 14), long: rand(0.5, 1.1), round: Math.random() < 0.3, ...(glyphs && Math.random() < 0.45 ? { glyph: glyphs[(Math.random() * glyphs.length) | 0], size: rand(16, 28) } : {}), fill: shade(d || (Math.random() * 9) | 0), drag: rand(0.6, 1.5), sink: 260 });
 
 /** A see-through layer over the whole app. */
 function overlay() {
@@ -191,11 +243,11 @@ function stage(width, height) {
   const el = document.createElement('canvas'), x = el.getContext('2d'), dpr = Math.min(2, devicePixelRatio || 1), bits = [], stamps = {};
   el.setAttribute('aria-hidden', 'true');
   // Drawing each number once and copying it is far quicker than drawing text.
-  const stamp = (d) => {
-    const k = sym(d);
+  const stamp = (d, glyph) => {
+    const k = glyph || sym(d);
     if (stamps[k]) return stamps[k];
     const c = document.createElement('canvas'), s = (c.width = c.height = 96), y = c.getContext('2d');
-    y.font = `750 ${s * (symbols === 'emoji' ? 0.72 : 0.86)}px 'Atkinson Next', system-ui, sans-serif`; y.textAlign = 'center'; y.textBaseline = 'middle'; y.fillStyle = shade(d);
+    y.font = `750 ${s * (glyph || symbols === 'emoji' ? 0.72 : 0.86)}px 'Atkinson Next', system-ui, sans-serif`; y.textAlign = 'center'; y.textBaseline = 'middle'; y.fillStyle = shade(d || 0);
     y.fillText(k, s / 2, s * 0.54);
     return (stamps[k] = c);
   };
@@ -222,7 +274,7 @@ function stage(width, height) {
       if (b.y > s.height + 60 || b.life < 0.01) { bits.splice(k, 1); continue; }
       x.globalAlpha = s.alpha * (b.life ? Math.min(1, b.life / 0.35) : 1);
       x.setTransform(dpr, 0, 0, dpr, b.x * dpr, b.y * dpr); x.rotate(b.turn);
-      if (b.digit) x.drawImage(stamp(b.digit), -b.size / 2, -b.size / 2, b.size, b.size);
+      if (b.digit || b.glyph) x.drawImage(stamp(b.digit, b.glyph), -b.size / 2, -b.size / 2, b.size, b.size);
       else {
         x.fillStyle = b.fill;
         if (b.round) { x.beginPath(); x.arc(0, 0, b.size * 0.4, 0, 7); x.fill(); } else { x.scale(1, Math.cos(b.flip)); x.fillRect(-b.size / 2, (-b.size * b.long) / 2, b.size, b.size * b.long); }

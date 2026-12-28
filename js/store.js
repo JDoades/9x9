@@ -11,7 +11,7 @@ export function save(key, value) {
   try { localStorage.setItem(PRE + key, JSON.stringify(value)); return true; }
   catch { memory[key] = value; return false; }
 }
-const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs', 'replays', 'coach'];
+const KEYS = ['settings', 'games', 'records', 'daily', 'badges', 'prefs', 'replays', 'coach', 'bosses', 'ghosts'];
 export const exportAll = () => ({ app: '9x9', v: 1, data: Object.fromEntries(KEYS.map((k) => [k, load(k, null)])) });
 export function importAll(obj) {
   if (obj?.app !== '9x9' || !obj.data || typeof obj.data !== 'object') return false;
@@ -26,7 +26,7 @@ export const DEFAULTS = {
   errors: 'answers', limit: 0, tidy: true, possDefault: false, possAll: false, autoFinish: true,
   numberFirst: false, pad: 'row', counts: true,
   hlPeers: true, hlSame: true, hlNotes: true,
-  timer: true, haptics: true, awake: true,
+  timer: true, ghost: true, confetti: 'paper', haptics: true, awake: true,
   sounds: true, // was `sound`, and off. The new name lets everyone start with it on
   pack: 'animals', theme: 'auto', accent: 'blue', digits: 'normal', motion: true,
 };
@@ -38,8 +38,7 @@ function makeRunner() {
   const local = async (job, args) => {
     await new Promise((r) => setTimeout(r, 30));
     if (job === 'scan') return (await import('./scan.js')).scan(args);
-    const m = await import('./engine.js');
-    return job === 'practice' ? m.generatePractice(args) : m.generate(args);
+    return job === 'practice' ? (await import('./engine.js')).generatePractice(args) : (await import('./boss.js')).make(args);
   };
   const fail = () => {
     worker = null;

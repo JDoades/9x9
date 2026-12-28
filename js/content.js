@@ -21,6 +21,9 @@ export const ICONS = {
   why: '<circle cx="12" cy="12" r="8.500"/><path d="M9.500 9.700a2.600 2.600 0 115 .6c-.5 1.300-2.500 1.500-2.500 3.200M12 16.600v.1"/>',
   share: '<path d="M12 15V4m0 0L8 8m4-4l4 4M6 11.500v7A1.500 1.500 0 007.500 20h9a1.500 1.500 0 001.500-1.500v-7"/>',
   camera: '<path d="M4 8.500A1.500 1.500 0 015.500 7H8l1.500-2.500h5L16 7h2.500A1.500 1.500 0 0120 8.500v9a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 014 17.500z"/><circle cx="12" cy="13" r="3.500"/>',
+  lock: '<rect x="5.500" y="11" width="13" height="9" rx="2"/><path d="M8.500 11V8a3.500 3.500 0 017 0v3"/>',
+  cup: '<path d="M7.500 4h9v5.500a4.500 4.500 0 01-9 0z" fill="currentColor"/><path d="M7.500 5.500H4.200c0 3.500 1.300 5 3.800 5.200M16.500 5.500h3.300c0 3.500-1.300 5-3.800 5.200M12 14v3.500M8.500 20h7M10 20c0-1.700.7-2.500 2-2.500s2 .8 2 2.500"/>',
+  shield: '<path d="M12 3.500l7 2.500v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6z"/><path d="M9 12l2.200 2.200L15.200 10"/>',
   flame: '<path d="M12 3c.5 3.500 5 5.500 5 10.500a5 5 0 01-10 0c0-2 1-3.500 2-4.500.3 1.500 1 2 1.700 2.200C10.500 8.500 10.500 5.500 12 3z"/>',
 };
 
@@ -79,5 +82,8 @@ export const BADGES = [
   { id: 'quick', name: 'Espresso', how: 'Finish a 6×6 in under 2 minutes', ok: (s) => s.small && s.last.t < 120 },
   { id: 'sweep', name: 'Clean sweep', how: 'Solve all of a day’s puzzles in one type', ok: (s) => s.sweep },
   { id: 'set', name: 'Full set', how: 'Solve every difficulty', ok: (s) => s.diffs >= 7 },
+  { id: 'hat', name: 'Hat-trick', how: 'Solve a day’s Easy, Medium and Hard in one type', ok: (s) => s.hat },
+  { id: 'boss', name: 'Giant slayer', how: 'Beat a weekly boss', ok: (s) => s.bosses >= 1 },
+  { id: 'bosses', name: 'Boss of bosses', how: 'Beat 8 weekly bosses', ok: (s) => s.bosses >= 8 },
   { id: 'patient', name: 'Long haul', how: 'Finish a puzzle that took over an hour', ok: (s) => s.last.t >= 3600 },
 ];
