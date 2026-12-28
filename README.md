@@ -10,6 +10,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 - Possibles for the selected cell or the whole board, notes, colours, and a choice of when mistakes show.
 - A replay of each finished game that stops where you got stuck.
 - A worked example of all 31 techniques, practice for most of them, and suggestions based on the hints you've needed.
+- Your year in sudoku, as a picture to share.
 - Links that challenge a friend to beat your time, and emoji results for the dailies.
 - Puzzles from paper, typed in or read from a photo.
 
@@ -39,6 +40,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/app.js` | Screens, input, game state |
 | `js/store.js` | Saving, backups, puzzle pool, web worker |
 | `js/content.js` | Icons, technique descriptions, badges |
+| `js/review.js` | The year in review, and its picture |
 | `js/version.js` | Version number and what's new |
 | `sw.js` | Offline cache |
 

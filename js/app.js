@@ -9,6 +9,7 @@ import { LESSONS } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 import { RELEASE } from './version.js';
+import { yearsPlayed, yearIn, spoken, picture } from './review.js';
 import { sym, an, words, symbols, useSymbols, PACKS } from './symbols.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -262,6 +263,7 @@ function viewHome() {
   ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${mini(cur)}
     <span class="grow"><strong>Continue</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${gameTitle(cur)}` : gameTitle(cur)}${cur.variant !== 'classic' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
   ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length - 1, 'other game')} in progress</button>` : ''}
+  ${reviewCard()}
   ${standalone() ? '' : `<button class="text-btn" data-act="install">Install 9×9 to play full screen and offline</button>`}
   <button class="row card daily" data-act="daily">${icon('tabDaily')}<span class="grow"><strong>Play today’s daily</strong><span>${won ? `${won} solved today` : 'A new one at every difficulty'}</span></span>${st ? `<span class="flame" role="img" aria-label="${plural(st, 'day')} in a row">${icon('flame')}${st}</span>` : ''}${icon('next')}</button>
   <h2 class="section">New puzzle</h2>
@@ -270,6 +272,37 @@ function viewHome() {
     <span class="grow"><strong>${l.name}${dailyWaiting(kind.id, l.id) ? ' <small class="tag">Daily</small>' : ''}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
   <h2 class="section">From paper</h2>
   <div class="duo"><button class="btn" data-act="scan">${icon('camera')}Scan it</button><button class="btn" data-act="create">${icon('notes')}Enter it</button></div>`;
+}
+
+// ---- year in review
+
+/** From Boxing Day until 7 January, the home page offers the year that's ending. */
+function reviewCard() {
+  const now = new Date(), m = now.getMonth(), d = now.getDate(), year = m === 0 && d <= 7 ? now.getFullYear() - 1 : m === 11 && d >= 26 ? now.getFullYear() : 0;
+  return year && yearsPlayed(records).includes(year)
+    ? `<button class="row card review" data-act="review" data-y="${year}">${icon('tabStats')}<span class="grow"><strong>Your ${year} in sudoku</strong><span>See your year, and share it.</span></span>${icon('next')}</button>` : '';
+}
+let poster = null; // the picture on show, ready to share the moment it's tapped
+async function reviewSheet(year) {
+  const all = yearsPlayed(records), y = yearIn(year, records, daily), now = new Date();
+  poster = null;
+  openSheet(sheetHead(`Your ${year}`) + `${all.length > 1 ? `<div class="seg" role="group" aria-label="Year">${all.slice(0, 4).map((v) => `<button data-act="review" data-y="${v}" aria-pressed="${v === year}">${v}</button>`).join('')}</div>` : ''}
+    <div class="poster" id="poster"><div class="loading">${dots(9)}</div></div>
+    <div class="stack"><button class="btn primary" data-act="sharePoster" disabled>Share picture</button></div>
+    <p class="hintline">Counts what’s saved on this device.</p>`, () => { if (poster) URL.revokeObjectURL(poster.url); poster = null; });
+  const box = $('#poster'), hue = +getComputedStyle(document.documentElement).getPropertyValue('--hue') || 258;
+  const blob = await picture(y, { hue, fmt, site: location.host, soFar: year === now.getFullYear() && (now.getMonth() < 11 || now.getDate() < 26) });
+  if (!box.isConnected) return;
+  if (!blob) { box.innerHTML = `<p>${spoken(y, fmt)}</p>`; return; }
+  poster = { file: new File([blob], `9x9-${year}.png`, { type: 'image/png' }), url: URL.createObjectURL(blob) };
+  box.innerHTML = `<img src="${poster.url}" width="1080" height="1350" alt="${spoken(y, fmt)}">`;
+  $('[data-act=sharePoster]').disabled = false;
+}
+async function sharePoster() {
+  const { file, url } = poster;
+  if (navigator.canShare?.({ files: [file] })) { try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = url; a.download = file.name; a.click();
+  toast('Picture saved.');
 }
 
 function viewDaily() {
@@ -308,6 +341,7 @@ function viewStats() {
   }).join('')}</tbody></table>
   <h2 class="section">Recent</h2><ul class="recent">${rs.slice(-8).reverse().map((r) => `<li><span class="grow"><strong>${levelById(r.d).name}${r.v !== 'classic' ? `, ${variantName(r.v)}` : ''}</strong><span>${new Date(r.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}${r.k ? ', daily' : ''}${r.m ? `, ${plural(r.m, 'mistake')}` : ''}${r.h ? `, ${plural(r.h, 'hint')}` : ''}</span></span><span class="num">${fmt(r.t)}</span>${r.id && replays.some((x) => x.id === r.id) ? `<button class="icon-btn" data-act="replay" data-id="${r.id}" data-from="stats" aria-label="Watch this ${levelById(r.d).name} back">${icon('play')}</button>` : ''}<button class="icon-btn" data-act="shareRecord" data-n="${records.indexOf(r)}" aria-label="Share this ${levelById(r.d).name}">${icon('share')}</button></li>`).join('')}</ul>`
     : '<p class="empty">Nothing here yet. Finish a puzzle and your times will show up.</p>'}
+  ${records.length ? `<button class="btn wide" data-act="review">Your ${yearsPlayed(records)[0]} in sudoku</button>` : ''}
   <h2 class="section">Badges <small>${Object.keys(badges).length} of ${BADGES.length}</small></h2>
   <ul class="badges">${BADGES.map((b) => `<li class="${badges[b.id] ? 'got' : ''}">${dots(badges[b.id] ? 9 : 0)}<span><strong>${b.name}</strong><span>${b.how}</span></span></li>`).join('')}</ul>`;
 }
@@ -1457,6 +1491,7 @@ const actions = {
   go: (d) => go(d.v), settings, closeSheet,
   pack: (d) => { S.pack = d.v; saveSettings(); if (sheetOpen()) dailySheet('pack'); else { render(); $('[data-act=pack][aria-pressed=true]')?.focus({ preventScroll: true }); } },
   variant: (d) => { prefs.variant = d.v; savePrefs(); render(); topUp(); },
+  review: (d) => reviewSheet(+d.y || yearsPlayed(records)[0]), sharePoster,
   statVariant: (d) => { statVariant = d.v; render(); },
   newGame: (d) => newGame(d.d),
   resume: (d) => { const x = games.find((y) => y.id === d.id); if (x) { closeSheet(); g = x; enterGame(); } },

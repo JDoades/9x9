@@ -198,6 +198,29 @@ const groups = {
       await page.goto('about:blank'); await page.goto(`${url}#daily=${k}.hard`); await result.waitFor(); assert.match(await result.textContent(), /Hard.*12:34No mistakes, no hints\./s); assert.equal(await page.locator('.emoji').count(), 0); assert.equal(await act('replayDaily').count(), 0); await mock(); await act('shareDaily').tap(); assert.doesNotMatch(await shared(), /undefined|NaN/);
     });
   },
+  review: async ({ page, act, shot, step }) => {
+    const seed = (n) => page.evaluate((n) => {
+      const recs = [], daily = {}, y = 2026;
+      for (let k = 0; k < n; k++) { const at = new Date(y, (k * 7) % 12, 1 + (k % 27), 12), key = `${y}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`; recs.push({ id: `r${k}`, d: ['easy', 'medium', 'hard', 'medium'][k % 4], v: k % 5 ? 'classic' : 'killer', t: 200 + k, m: k % 3 ? 0 : 1, h: 0, at: +at, ...(k % 2 ? { k: key } : {}) }); if (k % 2) daily[key] = { 'classic:medium': { t: 200, on: true } }; }
+      recs.unshift({ id: 'old', d: 'easy', v: 'classic', t: 99, m: 0, h: 0, at: +new Date(2025, 5, 1) });
+      localStorage['9x9:records'] = JSON.stringify(recs); localStorage['9x9:daily'] = JSON.stringify(daily);
+    }, n);
+    await step('the year in review appears on the home page around New Year', async () => {
+      assert.equal(await page.locator('.card.review').count(), 0, 'nothing to show yet');
+      await seed(180); await page.clock.setFixedTime(new Date(2026, 10, 20, 12)); await page.reload(); assert.equal(await page.locator('.card.review').count(), 0, 'not in November');
+      await page.clock.setFixedTime(new Date(2027, 0, 3, 12)); await page.reload(); assert.match(await page.locator('.card.review').textContent(), /Your 2026/); await shot('review-home');
+      await page.locator('.card.review').tap(); const img = page.locator('#poster img'); await img.waitFor(); assert.match(await img.getAttribute('alt'), /2026 in sudoku. 180 puzzles solved/); assert.equal(await img.evaluate((i) => i.decode().then(() => i.naturalHeight)), 1350); await shot('review');
+    });
+    await step('the picture shares as a file, or saves where sharing isn’t offered', async () => {
+      await page.evaluate(() => { navigator.canShare = () => true; navigator.share = async (x) => { window.sent = x.files[0]; }; }); await act('sharePoster').tap(); assert.deepEqual(await page.evaluate(() => [window.sent.name, window.sent.type, window.sent.size > 20000]), ['9x9-2026.png', 'image/png', true]);
+      await page.evaluate(() => { navigator.canShare = undefined; }); const [d] = await Promise.all([page.waitForEvent('download'), act('sharePoster').tap()]); assert.equal(d.suggestedFilename(), '9x9-2026.png');
+      if (shots) await d.saveAs(`${shots}/review-picture.png`);
+    });
+    await step('other years are a tap away, and it stays to be found again', async () => {
+      await page.locator('[data-act=review][data-y="2025"]').tap(); await page.locator('#poster img[alt^="2025"]').waitFor(); await act('closeSheet').tap(); assert.equal(await page.locator('.card.review').count(), 1);
+      await page.clock.setFixedTime(new Date(2027, 0, 8, 12)); await page.reload(); assert.equal(await page.locator('.card.review').count(), 0, 'gone after 7 January'); await page.locator('#tabs [data-v=stats]').tap(); await act('review').tap(); await page.locator('#poster img[alt^="2026"]').waitFor(); await act('closeSheet').tap();
+    });
+  },
   first: async ({ page, act, game, fill, shot, step }) => {
     const tags = () => page.locator('[data-act=newGame] .tag').count(), go = async (d) => { await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); return game(); };
     const today = await page.evaluate(() => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); });
