@@ -4,7 +4,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 
 ## What's in it
 
-- Classic, Diagonal, Hyper, Killer, 6×6, Letters and Emoji, with a daily puzzle at every difficulty of each.
+- Classic, Diagonal, Hyper, Killer, 6×6, Letters and Emoji, with a daily puzzle at every difficulty of each. The first game of a kind each day is its daily.
 - Hints that start with a free nudge and end with the move played out on the board. "Why?" does the same for a wrong number.
 - Letters and Emoji follow the classic rules, with A to I or one of three emoji sets instead of numbers.
 - Possibles for the selected cell or the whole board, notes, colours, and a choice of when mistakes show.

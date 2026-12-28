@@ -267,7 +267,7 @@ function viewHome() {
   <h2 class="section">New puzzle</h2>
   ${kinds('variant', kind.id)}<p class="hintline">${kind.blurb}</p>${packs(kind.id)}
   <div class="list">${levelsFor(kind.id).map((l) => { const b = bestTime(l.id, kind.id), k = LEVELS.indexOf(l); return `<button class="row" data-act="newGame" data-d="${l.id}">${dots(k + 1)}
-    <span class="grow"><strong>${l.name}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
+    <span class="grow"><strong>${l.name}${dailyWaiting(kind.id, l.id) ? ' <small class="tag">Daily</small>' : ''}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
   <h2 class="section">From paper</h2>
   <div class="duo"><button class="btn" data-act="scan">${icon('camera')}Scan it</button><button class="btn" data-act="create">${icon('notes')}Enter it</button></div>`;
 }
@@ -453,7 +453,11 @@ async function loading(msg, job, then) {
   closeSheet();
   if (p) then(p); else toast('That one didn’t turn up. Please try again.');
 }
+/** Today's daily, if they haven't touched it yet. */
+const dailyWaiting = (variant, diff) => !solvedOn(dayKey(), variant, diff) && !openDaily(dayKey(), variant, diff);
+/** The first game of a kind each day is its daily. After that they're ordinary ones. */
 async function newGame(diff, variant = prefs.variant) {
+  if (dailyWaiting(variant, diff)) return playDaily(dayKey(), variant, diff);
   await loading('Making a puzzle', () => takePuzzle(slot(variant, diff), { variant, diff }), (p) => openGame(p));
   topUp();
 }
@@ -461,7 +465,7 @@ const poolKey = (k, variant, diff) => `daily:${k}:${slot(variant, diff)}`;
 /** Gets the next puzzles ready while nobody's waiting. */
 const topUp = (kind = prefs.variant) => setTimeout(() => {
   const k = dayKey(), fresh = (v) => levelsFor(v).map((l) => ({ key: slot(v, l.id), args: { variant: v, diff: l.id } }));
-  fillPool([...fresh(kind), ...levelsFor(kind).filter((l) => !solvedOn(k, kind, l.id) && !openDaily(k, kind, l.id)).map((l) => ({ key: poolKey(k, kind, l.id), args: dailyArgs(k, kind, l.id) })),
+  fillPool([...levelsFor(kind).filter((l) => dailyWaiting(kind, l.id)).map((l) => ({ key: poolKey(k, kind, l.id), args: dailyArgs(k, kind, l.id) })), ...fresh(kind),
     ...(kind === 'classic' ? [] : fresh('classic'))], (key) => key.startsWith('daily:') && !key.startsWith(`daily:${k}:`));
 }, 1200);
 

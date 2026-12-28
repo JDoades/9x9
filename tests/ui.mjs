@@ -26,7 +26,8 @@ async function run(group, fn) {
   const key = (d) => page.locator('.key').nth(d - 1);
   const act = (a) => page.locator(`[data-act="${a}"]:visible`).first();
   const game = () => page.evaluate(() => JSON.parse(localStorage['9x9:games'])[0]);
-  const start = async (d, v) => { if (v) await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); return game(); };
+  /** An ordinary game. The first of its kind each day is the daily, so leave that and go again. */
+  const start = async (d, v) => { if (v) await page.locator(`[data-act=variant][data-v=${v}]`).tap(); for (;;) { await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); const g = await game(); if (g.kind === 'normal') return g; await act('leave').tap(); } };
   const daily = async (d) => { await page.locator('[data-act=daily]').tap(); if (d) await page.locator(`[data-act=pickDiff][data-d=${d}]`).tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); return game(); };
   const at = (i) => page.locator(`.cell[data-i="${i}"]`);
   const fill = async (g, stop = 0) => { for (const i of empties(g).slice(0, stop || 81)) { if (await page.locator('.result').count()) break; if (await at(i).locator('b').count()) continue; await at(i).click(); await page.keyboard.press(g.solution[i]); } };
@@ -195,6 +196,25 @@ const groups = {
     await step('results saved before grids were kept still open', async () => {
       const k = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 1); const k = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'), all = JSON.parse(localStorage['9x9:daily']); all[k] = { 'classic:hard': { t: 754, on: true } }; localStorage['9x9:daily'] = JSON.stringify(all); return k; });
       await page.goto('about:blank'); await page.goto(`${url}#daily=${k}.hard`); await result.waitFor(); assert.match(await result.textContent(), /Hard.*12:34No mistakes, no hints\./s); assert.equal(await page.locator('.emoji').count(), 0); assert.equal(await act('replayDaily').count(), 0); await mock(); await act('shareDaily').tap(); assert.doesNotMatch(await shared(), /undefined|NaN/);
+    });
+  },
+  first: async ({ page, act, game, fill, shot, step }) => {
+    const tags = () => page.locator('[data-act=newGame] .tag').count(), go = async (d) => { await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); return game(); };
+    const today = await page.evaluate(() => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); });
+    await step('the first game of each kind is today’s daily, and the next is an ordinary one', async () => {
+      assert.equal(await tags(), 7); await shot('first-home'); const a = await go('medium'); assert.equal(a.kind, 'daily'); assert.equal(a.date, today); await act('leave').tap(); assert.equal(await tags(), 6);
+      const b = await go('medium'); assert.equal(b.kind, 'normal'); assert.notEqual(b.given, a.given); await act('leave').tap(); assert.equal((await go('hard')).kind, 'daily'); await act('leave').tap(); await shot('first-started');
+    });
+    await step('finishing it counts, and playing on gives ordinary games', async () => {
+      const a = await go('beginner'); assert.equal(a.kind, 'daily'); await fill(a); await page.locator('.result').waitFor(); await act('quit').tap(); assert.equal(await page.locator('.flame').textContent(), '1'); assert.equal(await tags(), 4);
+      const b = await go('beginner'); assert.equal(b.kind, 'normal'); await fill(b); await page.locator('.result').waitFor(); await act('again').tap(); await page.locator('#clock').waitFor(); await page.waitForTimeout(300); const c = await game(); assert.equal(c.kind, 'normal'); assert.notEqual(c.id, b.id); await act('leave').tap();
+    });
+    await step('each type has its own, and it still holds after a reload', async () => {
+      await page.locator('[data-act=variant][data-v=six]').tap(); assert.equal(await tags(), 3); const a = await go('easy'); assert.equal(a.kind, 'daily'); assert.equal(a.variant, 'six'); await act('leave').tap(); await page.reload(); assert.equal(await tags(), 2); assert.equal((await go('easy')).kind, 'normal'); await act('leave').tap();
+    });
+    await step('yesterday’s doesn’t count for today', async () => {
+      await page.evaluate((t) => { const d = new Date(`${t}T12:00`); d.setDate(d.getDate() - 1); const y = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); localStorage['9x9:daily'] = JSON.stringify({ [y]: { 'six:easy': { t: 60, on: true } } }); localStorage['9x9:games'] = '[]'; }, today);
+      await page.reload(); assert.equal(await tags(), 3); assert.equal((await go('easy')).date, today); await act('leave').tap();
     });
   },
   symbols: async ({ page, act, at, key, game, start, fill, shot, step }) => {
