@@ -166,6 +166,29 @@ const groups = {
     });
     await step('always starting with possibles in every cell is blue too', async () => { await act('settings').tap(); await page.locator('[data-k=possDefault]').tap(); await page.locator('[data-k=possAll][data-v=true]').tap(); await act('closeSheet').tap(); await page.locator('#tabs [data-v=home]').tap(); const { grid } = await finish(await start('beginner', 'hyper')); assert.ok(grid.every((x) => x === '🟦')); await page.waitForTimeout(300); await shot('result-blue-all'); });
   },
+  reopen: async ({ page, daily, act, at, key, game, fill, shot, step }) => {
+    const mock = () => page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }), shared = () => page.evaluate(() => window.shared.text), result = page.locator('#sheet .result'), count = () => page.evaluate(() => JSON.parse(localStorage['9x9:games'] || '[]').length);
+    let text, grid;
+    await step('a finished daily’s result opens again from the home page', async () => {
+      const g = await daily('medium'), [i] = empties(g); await at(i).tap(); await key((+g.solution[i] % 9) + 1).tap(); await key(+g.solution[i]).tap(); await fill(g); await result.waitFor(); await mock(); await act('shareResult').tap(); text = await shared(); grid = await page.locator('.emoji').textContent(); await act('quit').tap();
+      await page.reload(); await mock(); await act('daily').tap(); assert.match(await act('playPick').textContent(), /^Play$/); await page.waitForTimeout(300); await shot('reopen-picker'); await act('shareDay').tap(); assert.equal(await shared(), text);
+      await page.locator('[data-act=pickDiff][data-d=medium]').tap(); assert.match(await act('playPick').textContent(), /See your result/); await act('playPick').tap(); await result.waitFor(); assert.equal(await count(), 0, 'nothing restarted');
+      assert.equal(await page.locator('.emoji').textContent(), grid); assert.match(await result.textContent(), /1 mistake, no hints/); await page.waitForTimeout(500); await shot('reopen-result'); await page.evaluate(() => { window.shared = null; }); await act('shareDaily').tap(); assert.equal(await shared(), text);
+    });
+    await step('watching it back returns to the result', async () => {
+      for (const back of [() => act('leave').tap(), () => page.goBack()]) { await act('replayDaily').tap(); await page.locator('#film').waitFor(); await back(); await result.waitFor(); assert.equal(await page.locator('.emoji').textContent(), grid); }
+      await act('closeSheet').tap(); assert.equal(await page.locator('[data-act=newGame]').count(), 7);
+    });
+    await step('the Daily tab and links show it too, and it can be played again', async () => {
+      await page.locator('#tabs [data-v=daily]').tap(); await page.locator('[data-act=playDaily][data-d=medium]').tap(); await result.waitFor(); await page.goBack(); assert.equal(await result.count(), 0); assert.equal(await page.locator('.cal').count(), 1);
+      await page.goto('about:blank'); await page.goto(text.match(/http\S+$/)[0]); await result.waitFor(); await mock(); assert.equal(await count(), 0);
+      await act('againDaily').tap(); await page.locator('#board').waitFor(); await fill(await game()); await page.locator('#sheet .result', { hasText: 'Solved' }).waitFor(); assert.match(await act('shareResult').textContent(), /first result/); await act('shareResult').tap(); assert.equal(await shared(), text); await act('quit').tap();
+    });
+    await step('results saved before grids were kept still open', async () => {
+      const k = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - 1); const k = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'), all = JSON.parse(localStorage['9x9:daily']); all[k] = { 'classic:hard': { t: 754, on: true } }; localStorage['9x9:daily'] = JSON.stringify(all); return k; });
+      await page.goto('about:blank'); await page.goto(`${url}#daily=${k}.hard`); await result.waitFor(); assert.match(await result.textContent(), /Hard.*12:34No mistakes, no hints\./s); assert.equal(await page.locator('.emoji').count(), 0); assert.equal(await act('replayDaily').count(), 0); await mock(); await act('shareDaily').tap(); assert.doesNotMatch(await shared(), /undefined|NaN/);
+    });
+  },
   symbols: async ({ page, act, at, key, game, start, fill, shot, step }) => {
     const { PACKS } = await import('../js/symbols.js'), board = () => page.locator('#board').textContent(), pad = () => page.locator('.key b').allTextContents();
     const plain = (s) => s.replace(/R\dC\d|(rows?|columns?|box) \d|\d+ (more )?\w+/gi, '');
@@ -254,6 +277,19 @@ const groups = {
     const moving = () => page.evaluate(() => document.getAnimations().filter((a) => a.effect.target?.closest('.board-wrap')).length);
     const ink = (c) => page.evaluate((c) => { const el = document.querySelector(c); if (!el?.width) return 0; const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let k = 3; k < d.length; k += 16) if (d[k]) n++; return n; }, c);
     await step('a daily deals its numbers in, and the clock waits for them', async () => { await daily('easy'); assert.ok(await moving() > 40); await page.waitForTimeout(900); assert.ok((await page.locator('#clock').textContent()).startsWith('0:00')); await page.waitForTimeout(1600); assert.equal(await moving(), 0); });
+    await step('finishing a row, column or box in a daily plays a little tune, and nowhere else', async () => {
+      await page.evaluate(() => { window.notes = []; const start = OscillatorNode.prototype.start; OscillatorNode.prototype.start = function (...a) { window.notes.push(Math.round(this.frequency.value)); return start.apply(this, a); }; });
+      const tunes = [[], [523, 659, 784], [659, 784, 1047], [784, 1047, 1319]], heard = new Set();
+      const play = async (g, sings) => {
+        const v = [...g.values], full = (test) => v.every((x, i) => !test(i) || x);
+        for (const i of empties(g).slice(0, 14)) {
+          v[i] = +g.solution[i]; const r = Math.floor(i / 9), c = i % 9, n = [(k) => Math.floor(k / 9) === r, (k) => k % 9 === c, (k) => Math.floor(k / 27) === Math.floor(i / 27) && Math.floor((k % 9) / 3) === Math.floor(c / 3)].filter(full).length;
+          await page.evaluate(() => { window.notes.length = 0; }); await at(i).tap(); await page.locator(`.key[data-d="${v[i]}"]`).tap(); assert.deepEqual(await page.evaluate(() => window.notes), [440 + v[i] * 30, ...(sings ? tunes[n] : [])]); if (n) heard.add(n);
+        }
+      };
+      await play(await game(), true); assert.ok(heard.size, 'at least one finished'); await act('leave').tap(); await play(await start('beginner'), false); await act('leave').tap();
+      await daily('easy'); await page.waitForTimeout(2600);
+    });
     await step('it ends with a show, and the result follows', async () => { await fill(await game()); assert.equal(await page.locator('.show').count(), 1); await page.waitForTimeout(1300); assert.ok(await ink('.show') > 50, 'confetti while the numbers light up'); assert.equal(await page.locator('.result').count(), 0); await page.locator('.result.grand').waitFor(); await page.locator('.show').waitFor({ state: 'detached' }); await page.waitForTimeout(300); assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0); });
     await step('confetti keeps falling behind the result until it’s closed', async () => {
       assert.ok(await ink('.rain') > 50); await page.waitForTimeout(2500); assert.ok(await ink('.rain') > 50);

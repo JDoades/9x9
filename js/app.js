@@ -113,7 +113,7 @@ const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const animated = () => S.motion && !stillMotion.matches;
 const buzz = (p) => { if (S.haptics) try { navigator.vibrate?.(p); } catch {} };
 let audio = null;
-function tone(freqs, len = 0.09, gap = 0.07) {
+function tone(freqs, len = 0.09, gap = 0.07, wait = 0) {
   if (!S.sounds) return;
   try {
     // On iPhones: obey the silent switch, and play over music instead of stopping it.
@@ -121,7 +121,7 @@ function tone(freqs, len = 0.09, gap = 0.07) {
     audio ||= new (window.AudioContext || window.webkitAudioContext)();
     audio.resume();
     freqs.forEach((f, k) => {
-      const o = audio.createOscillator(), a = audio.createGain(), t = audio.currentTime + k * gap;
+      const o = audio.createOscillator(), a = audio.createGain(), t = audio.currentTime + wait + k * gap;
       o.type = 'triangle'; o.frequency.value = f;
       a.gain.setValueAtTime(0.0001, t);
       a.gain.exponentialRampToValueAtTime(0.14, t + 0.01);
@@ -235,6 +235,11 @@ function dailyBoxes(k, variant, chosen) {
       aria-label="${l.name}, ${r ? `solved in ${fmt(r.t)}` : open ? `${filled(open)}% filled` : 'not started'}">${r ? icon('tick') : dots(LEVELS.indexOf(l) + 1)}<strong>${l.name}</strong><span class="num">${r ? fmt(r.t) : open ? `${filled(open)}%` : chosen ? '' : 'Play'}</span></button>`;
   }).join('')}</div>`;
 }
+/** Shares everything solved that day, once there's something to share. */
+function shareDayButton(k) {
+  const n = resultsOn(k).length;
+  return n ? `<button class="btn wide" data-act="shareDay" data-k="${k}">Share ${k === dayKey() ? 'today’s' : 'that day’s'} ${n > 1 ? 'results' : 'result'}</button>` : '';
+}
 /** Medium, or if that's done, the next one up that isn't. */
 function firstPick(k, variant) {
   const ids = levelsFor(variant).map((l) => l.id), m = ids.indexOf('medium');
@@ -244,7 +249,7 @@ let pick = null; // what's chosen in the daily picker
 function dailySheet(again) {
   const { k, variant, diff } = pick, done = solvedOn(k, variant, diff), open = openDaily(k, variant, diff);
   openSheet(sheetHead('Pick your difficulty') + `${dailyBoxes(k, variant, diff)}
-    <button class="btn primary go" data-act="playPick">${icon('play')}${open ? 'Carry on' : done ? 'Play again' : 'Play'}</button>
+    <button class="btn primary go" data-act="playPick">${icon(done ? 'tick' : 'play')}${done ? 'See your result' : open ? 'Carry on' : 'Play'}</button>${shareDayButton(k)}
     <h3>Type of sudoku</h3>${kinds('pickKind', variant)}<p class="hintline">${variantOf(variant).blurb}</p>${packs(variant)}`);
   if (again) $(`#sheet [data-act=${again}][aria-pressed=true]`).focus({ preventScroll: true });
 }
@@ -279,11 +284,11 @@ function viewDaily() {
     cells += `<button data-act="pickDay" data-k="${k}" class="${rs.some((r) => r.on) ? 'done' : rs.length ? 'late' : open ? 'open' : ''} ${k === today ? 'today' : ''}" aria-pressed="${k === day}" ${k > today ? 'disabled' : ''}
       aria-label="${niceDay(k)}${rs.length ? `, ${rs.length} solved` : open ? ', in progress' : ''}">${d}</button>`;
   }
-  const nextOff = y === now.getFullYear() && m === now.getMonth(), solved = resultsOn(day).length;
+  const nextOff = y === now.getFullYear() && m === now.getMonth();
   app.innerHTML = pageHead('Daily') + `
   <div class="day-head"><p>${day === today ? 'Today' : 'Looking back at'}</p><h2>${niceDay(day)}</h2></div>
   ${kinds('variant', prefs.variant)}<div class="gap"></div>${packs(prefs.variant)}${dailyBoxes(day, prefs.variant)}
-  ${solved ? `<button class="btn wide" data-act="shareDay" data-k="${day}">Share ${day === today ? 'today’s' : 'that day’s'} ${solved > 1 ? 'results' : 'result'}</button>` : ''}
+  ${shareDayButton(day)}
   <dl class="figures"><div><dt>Current streak</dt><dd>${s.now}</dd></div><div><dt>Longest streak</dt><dd>${s.best}</dd></div><div><dt>Dailies solved</dt><dd>${Object.keys(daily).reduce((a, k) => a + resultsOn(k).length, 0)}</dd></div></dl>
   <div class="cal-head"><button class="icon-btn" data-act="month" data-n="-1" aria-label="Previous month">${icon('back')}</button><h2>${month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2>
     <button class="icon-btn flip" data-act="month" data-n="1" aria-label="Next month" ${nextOff ? 'disabled' : ''}>${icon('back')}</button></div>
@@ -461,7 +466,9 @@ const topUp = (kind = prefs.variant) => setTimeout(() => {
 }, 1200);
 
 let cameFrom = 'home';
-function playDaily(k, variant, diff) {
+/** A daily that's already solved shows how it went. From there it can be played `again`. */
+function playDaily(k, variant, diff, again) {
+  if (!again && solvedOn(k, variant, diff)) return dailyResult(k, variant, diff);
   cameFrom = view === 'daily' ? 'daily' : 'home';
   const open = openDaily(k, variant, diff);
   if (open) { g = open; return enterGame(); }
@@ -749,6 +756,13 @@ function goalCheck(i, crossed = 0) {
 }
 /** How far apart two cells are. */
 const far = (a, b) => Math.hypot(rowOf(a) - rowOf(b), colOf(a) - colOf(b));
+/** The start of the winning tune, for a row, column or box in a daily. Two or three at once climb higher. */
+const FINISHED = [[523, 659, 784], [659, 784, 1047], [784, 1047, 1319]];
+function celebrateLines(i, full, right) {
+  const t = topo(), same = t.cells.filter((c) => g.values[c] === g.values[i]);
+  for (const cells of full) fx.ripple(cellEls, cells, i, far, g.kind === 'daily');
+  if (g.kind === 'daily' && same.length === t.n && same.every(right)) fx.hop(cellEls, same);
+}
 function afterMove(i, wrong) {
   if (animated() && !isBad(i)) fx.land(cellEls[i], g.kind === 'daily');
   if (g.values.every(Boolean)) {
@@ -756,10 +770,10 @@ function afterMove(i, wrong) {
     if (S.errors !== 'answers') toast('The board’s full, but something isn’t right.', { label: 'Show me', run: check });
     return;
   }
-  if (!wrong && animated()) {
-    const t = topo(), right = (c) => g.values[c] === +g.solution[c], same = t.cells.filter((c) => g.values[c] === g.values[i]);
-    for (const ui of t.unitsOf[i]) if (t.units[ui].cells.every(right)) fx.ripple(cellEls, t.units[ui].cells, i, far, g.kind === 'daily');
-    if (g.kind === 'daily' && same.length === t.n && same.every(right)) fx.hop(cellEls, same);
+  if (!wrong) {
+    const t = topo(), right = (c) => g.values[c] === +g.solution[c], full = t.unitsOf[i].map((ui) => t.units[ui].cells).filter((cells) => cells.every(right));
+    if (g.kind === 'daily' && full.length) tone(FINISHED[Math.min(full.length, FINISHED.length) - 1], 0.16, 0.08, 0.1);
+    if (animated()) celebrateLines(i, full, right);
   }
   if (S.autoFinish && !g.offered && g.kind !== 'tour' && g.values.every((v, k) => !v || v === +g.solution[k])) {
     const c = candidates(g.values, topo()), left = c.filter(Boolean);
@@ -863,18 +877,31 @@ function win() {
   if (animated()) fx.wave(cellEls, topo().cells, from, far);
   setTimeout(result, animated() ? 750 : 100);
 }
+const howItWent = (m, h, p) => `${m ? upper(plural(m, 'mistake')) : 'No mistakes'}, ${h ? plural(h, 'hint') : 'no hints'}${p ? ', with possibles' : ''}.`;
+const gridHTML = (marks) => `<pre class="emoji" aria-label="How each box went">${emojiGrid(marks)}</pre><p class="hintline">🟩 clean, 🟦 possibles, 🟨 help, 🟥 mistake</p>`;
+/** The result page for a daily solved earlier, from what was saved at the time. */
+function dailyResult(k, variant, diff) {
+  const r = solvedOn(k, variant, diff), id = records.find((x) => x.k === k && x.v === variant && x.d === diff)?.id;
+  const btn = (act, text, more = '') => `<button class="btn" data-act="${act}" data-k="${k}" data-t="${variant}" data-d="${diff}" ${more}>${text}</button>`;
+  const again = btn('againDaily', openDaily(k, variant, diff) ? 'Carry on' : 'Play again'), done = btn('closeSheet', 'Done');
+  openSheet(`<div class="result"><h2>${levelById(diff).name}${variant === 'classic' ? '' : ` ${variantName(variant)}`}</h2><p>${niceDay(k)}</p>
+    <p class="time num">${fmt(r.t)}</p><p>${howItWent(r.m, r.h, r.p)}</p>${r.marks ? gridHTML(r.marks) : ''}
+    <div class="stack">${btn('shareDaily', 'Share result').replace('"btn"', '"btn primary"')}
+    ${id && replays.some((x) => x.id === id) ? `<div class="duo">${btn('replayDaily', 'Watch it back', `data-id="${id}"`)}${again}</div>${done}` : `<div class="duo">${again}${done}</div>`}</div></div>`);
+  if (animated()) fx.rain(sheet);
+}
 function resultSheet(note, fresh, grand) {
   const { kind } = g, name = levelById(g.diff).name, tip = weakest(coach, 99).find((w) => g.asked?.[w.key] && !NO_PRACTICE.includes(w.key));
   const btn = (act, text, main, data = '') => `<button class="btn ${main ? 'primary' : ''}" data-act="${act}" ${data}>${text}</button>`;
   const buttons = kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
-    : kind === 'daily' ? [ranked() ? btn('shareResult', 'Share result', 1) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
+    : kind === 'daily' ? [solvedOn(g.date, g.variant, g.diff) ? btn('shareResult', ranked() ? 'Share result' : 'Share your first result', ranked()) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
       : g.beat && !g.revealed ? [btn('shareResult', 'Share result', 1), btn('again', `New ${name}`)]
         : kind === 'tour' ? [btn('again', 'Play a Beginner puzzle', 1), g.lesson === 'tools' ? '' : btn('tour', 'Learn tricks, notes and hints', 0, 'data-k="tools"')]
         : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed ? '' : btn('shareResult', 'Share result')];
   openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here’s the answer' : kind === 'tour' ? 'You did it!' : 'Solved'}</h2>
-    ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${g.mistakes ? upper(plural(g.mistakes, 'mistake')) : 'No mistakes'}, ${g.hints ? plural(g.hints, 'hint') : 'no hints'}${g.usedPoss ? ', with possibles' : ''}.</p>`}
+    ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${howItWent(g.mistakes, g.hints, g.usedPoss)}</p>`}
     ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
-    ${!g.revealed && g.marks && (ranked() || ['normal', 'custom', 'challenge'].includes(kind)) ? `<pre class="emoji" aria-label="How each box went">${emojiGrid(g.marks)}</pre><p class="hintline">🟩 clean, 🟦 possibles, 🟨 help, 🟥 mistake</p>` : ''}
+    ${!g.revealed && g.marks && (ranked() || ['normal', 'custom', 'challenge'].includes(kind)) ? gridHTML(g.marks) : ''}
     ${fresh.map((b) => `<div class="won">${dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
     ${tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
     <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${kind === 'tour' && g.lesson !== 'tools' && !g.revealed ? btn('shareFirst', 'Share') : ''}${btn('quit', 'Done')}</div></div></div>`);
@@ -1077,17 +1104,19 @@ function viewWatch() {
 
 // ---- watching a finished game back
 
-function openReplay(id, from = 'home') {
+function openReplay(id, from = 'home', back = from === 'result' && won) {
   const game = replays.find((x) => x.id === id);
   if (!game) return;
   closeSheet();
-  film = { game, from, won: from === 'result' && won, at: 0, playing: animated(), stops: stuckMoments(game), seen: new Set(), pace: Math.max(130, Math.min(450, 18000 / game.log.length)) };
+  film = { game, from, won: back, at: 0, playing: animated(), stops: stuckMoments(game), seen: new Set(), pace: Math.max(130, Math.min(450, 18000 / game.log.length)) };
   g = demo(game);
   go('replay');
 }
 /** From a replay that was opened on the winning page, back to that page. */
 function backToResult() {
-  won = film.won; g = won.game; sel = new Set(); cursor = -1;
+  const { from, won: back } = film;
+  if (back.daily) { go(from); return dailyResult(...back.daily); }
+  won = back; g = won.game; sel = new Set(); cursor = -1;
   go('game');
   resultSheet(won.note, won.fresh);
 }
@@ -1422,7 +1451,8 @@ const actions = {
   pickDay: (d) => { day = d.k; render(); scrollTo({ top: 0, behavior: animated() ? 'smooth' : 'auto' }); },
   shareDay: (d) => shareDay(d.k),
   watch: (d) => openWatch(d.k),
-  replay: (d) => openReplay(d.id, d.from),
+  replay: (d) => openReplay(d.id, d.from), replayDaily: (d) => openReplay(d.id, view, { daily: [d.k, d.t, d.d] }),
+  shareDaily: (d) => shareDaily(d.k, d.t, d.d), againDaily: (d) => { closeSheet(); playDaily(d.k, d.t, d.d, true); },
   month: (d) => { month = new Date(month.getFullYear(), month.getMonth() + +d.n, 1); render(); },
   practise: (d) => {
     closeSheet();
