@@ -1400,10 +1400,25 @@ const VERSION_SAYS = {
 };
 let askVersion = null; // set once the service worker is registered
 const sayVersion = (state) => { const p = $('#version'); if (p) p.textContent = VERSION_SAYS[state]; };
+/** Whether this is the installed app or a web page, and whether it would open with no signal. */
+async function sayMode() {
+  const app = standalone(), can = 'serviceWorker' in navigator && isSecureContext;
+  // Ask the cache itself, because phones can clear it to free up space.
+  const saved = offlineReady && await caches.match('js/app.js').then(Boolean, () => false), box = $('#mode');
+  if (!box) return;
+  const line = (ok, name, text) => `<li class="${ok ? 'ok' : ''}">${icon(ok ? 'tick' : 'close')}<span><strong>${name}</strong><span>${text}</span></span></li>`;
+  box.innerHTML = (app ? line(1, 'Installed app', 'Running as its own app, not in a browser.') : line(0, 'Web page', 'Running in a browser. The app isn’t installed, or you didn’t open it from its icon.'))
+    + (!can ? line(0, 'Won’t work offline', 'This browser can’t save it. Try Safari or Chrome.')
+      : !saved ? line(0, 'Not ready for offline yet', 'Stay connected for a moment while it saves.')
+        : app ? line(1, 'Works offline', 'Everything it needs is saved on this device.')
+          : line(1, 'Works offline for now', 'Browsers clear out sites you haven’t opened in a while. Install it to keep it.'));
+}
 function aboutSheet() {
   openSheet(sheetHead('9×9') + `<p class="version"><strong>Version ${RELEASE.n}</strong><span>${fromKey(RELEASE.on).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}</span></p>
   <p class="hintline" id="version" role="status"></p>
+  <ul class="mode" id="mode"></ul>${standalone() ? '' : '<button class="btn wide" data-act="install">Install the app</button>'}
   <h3>What’s new</h3><ul class="news">${RELEASE.news.map((x) => `<li>${x}</li>`).join('')}</ul>`);
+  sayMode();
   if (askVersion) { sayVersion('checking'); askVersion().then(sayVersion); }
 }
 
@@ -1604,7 +1619,7 @@ function whenQuiet(fn) {
 if ('serviceWorker' in navigator && isSecureContext) {
   let had = !!navigator.serviceWorker.controller; // false on a first visit, when there's nothing to replace
   let swapped = false; // a newer version has taken over, and this page is about to reload into it
-  navigator.serviceWorker.ready.then(() => { offlineReady = true; const p = $('#offline'); if (p) p.textContent = 'Ready to play offline.'; });
+  navigator.serviceWorker.ready.then(() => { offlineReady = true; const p = $('#offline'); if (p) p.textContent = 'Ready to play offline.'; sayMode(); });
   navigator.serviceWorker.register('sw.js').then((reg) => {
     // Installed apps can stay open for days, so look on return and now and then.
     const look = () => { if (!document.hidden && navigator.onLine) reg.update().catch(() => {}); };

@@ -43,6 +43,8 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .page-head .icon-btn { margin-right: -.6rem; }
 .page-head h1 button { min-height: 2.75rem; padding-right: 1rem; letter-spacing: inherit; }
 .version { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; } .version strong { font-size: 1.25rem; } .version span { color: var(--soft); }
+.mode { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .8rem; } .mode li { display: flex; gap: .8rem; } .mode .ic { flex: none; width: 1.5rem; height: 1.5rem; color: var(--soft); } .mode .ok .ic { color: var(--pen); }
+.mode span > * { display: block; line-height: 1.3; } .mode span > span { color: var(--soft); font-size: .9rem; }
 .news { margin: .3rem 0 0; padding-left: 1.2rem; display: grid; gap: .4rem; } .news li { list-style: disc; } .news li::marker { color: var(--pen); }
 .flip .ic { transform: scaleX(-1); }
 .section { margin: 1.75rem 0 .7rem; }
