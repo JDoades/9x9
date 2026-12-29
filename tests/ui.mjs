@@ -132,7 +132,7 @@ const groups = {
       await act('settings').tap(); await page.locator('[data-k=sounds]').tap(); await act('closeSheet').tap(); await page.reload(); assert.equal(await place(), 0, 'off, and stays off');
       await page.evaluate(() => { localStorage.removeItem('9x9:settings'); }); await page.reload();
     });
-    await step('settings and themes', async () => { await act('settings').tap(); await shot('settings'); for (const t of ['paper', 'night', 'black']) { await page.locator(`[data-k=theme][data-v=${t}]`).tap(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), t); } await page.locator('[data-k=theme][data-v=night]').tap(); await page.locator('[data-k=pad][data-v=grid]').tap(); await page.locator('[data-k=errors][data-v=rules]').tap(); await act('closeSheet').tap(); await shot('home-night'); await page.locator('.continue').tap(); await act('poss').tap(); await page.locator('.cell:not(.given)').nth(5).tap(); await shot('night-grid'); });
+    await step('settings and themes', async () => { await act('settings').tap(); await shot('settings'); for (const t of ['paper', 'night', 'black']) { await page.locator(`[data-k=theme][data-v=${t}]`).tap(); assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), t); } await page.locator('[data-k=theme][data-v=night]').tap(); await page.locator('[data-k=keys][data-v=grid]').tap(); await page.locator('[data-k=errors][data-v=rules]').tap(); await act('closeSheet').tap(); await shot('home-night'); await page.locator('.continue').tap(); await act('poss').tap(); await page.locator('.cell:not(.given)').nth(5).tap(); await shot('night-grid'); });
   },
   install: async ({ page, act, shot, step }) => {
     await step('a browser tab explains how to install', async () => { await page.locator('#sheet[data-kind=install]').waitFor(); assert.match(await page.locator('#sheet').textContent(), /Add to Home Screen/); await page.waitForTimeout(300); await shot('install'); await act('closeSheet').tap(); await page.reload(); await page.waitForTimeout(1900); assert.equal(await page.locator('#sheet:visible').count(), 0); assert.ok(await page.locator('.text-btn[data-act=install]').isVisible()); });
@@ -528,7 +528,37 @@ const groups = {
     await step('someone part-way through the old lesson can still play on, or start the new one', async () => {
       await page.evaluate(() => { const [x] = JSON.parse(localStorage['9x9:games']); delete x.lesson; x.tour = 3; localStorage['9x9:games'] = JSON.stringify([x]); localStorage['9x9:prefs'] = JSON.stringify({ variant: 'classic', toured: true }); }); await page.reload();
       await page.locator('.continue').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); assert.equal(await page.locator('.tool:visible').count(), 7); await act('leave').tap(); await act('tour').tap(); assert.equal(await n(), '1 of 9'); });
-    await step('it can be skipped, and restarted', async () => { await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); await act('menu').tap(); await act('askRestart').tap(); await page.locator('#yes').tap(); assert.equal(await n(), '1 of 9'); await act('leave').tap(); await page.locator('#tabs [data-v=learn]').tap(); assert.equal(await page.locator('[data-act=tour]').count(), 2); await shot('learn-page'); });
+    await step('it can be skipped, and restarted', async () => { await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); await act('menu').tap(); await act('askRestart').tap(); await page.locator('#yes').tap(); assert.equal(await n(), '1 of 9'); await act('leave').tap(); await page.locator('#tabs [data-v=learn]').tap(); assert.equal(await page.locator('[data-act=tour]').count(), 10); await shot('learn-page'); });
+  },
+  lessons: async ({ page, act, at, key, game, fill, shot, step }) => {
+    const { LESSONS } = await import('../js/tour.js'), says = () => page.locator('#guide p').textContent();
+    for (const v of ['diagonal', 'hyper', 'killer', 'thermo', 'arrow', 'six', 'letters', 'emoji']) await step(`${v}: its lesson can be played right through`, async () => {
+      const { stops, puzzle } = LESSONS[v]; await page.locator(`[data-act=variant][data-v=${v}]`).tap(); if (v === 'diagonal') await shot('lessons-home'); await page.locator(`.card.learn[data-k=${v}]`).tap(); await page.locator('#guide').waitFor();
+      for (const [k, s] of stops.entries()) {
+        for (const [w, h] of [[320, 568], [390, 664]]) { await page.setViewportSize({ width: w, height: h }); assert.deepEqual(await page.evaluate(() => {
+          const R = [...document.querySelectorAll('.board, .key, .tool, #guide')].filter((el) => el.getClientRects().length).map((el) => el.getBoundingClientRect()), wrong = [];
+          if (R.some((r) => r.left < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1)) wrong.push('off screen');
+          if (R.some((a, i) => R.some((b, j) => j > i && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2))) wrong.push('overlapping'); return wrong; }), [], `${v} ${k} ${w}`); }
+        await shot(`lesson-${v}-${k + 1}`);
+        if (s.end) { await act('tourEnd').tap(); break; }
+        if (s.at != null) { const d = +puzzle.solution[s.at], bad = d === 1 ? 2 : 1; await key(bad).tap(); assert.match(await says(), /(has to be|makes|add up to|already).*so try another/); assert.equal((await game()).values[s.at], 0); if (k === stops.length - 2) await shot(`lesson-${v}-wrong`); await key(d).tap(); assert.equal((await game()).values[s.at], d); }
+        await act('tourNext').tap();
+      }
+      await fill(await game()); await page.locator('.result').waitFor(); await shot(`lesson-${v}-end`); await act('quit').tap(); assert.equal(await page.evaluate(() => JSON.parse(localStorage['9x9:records'] || '[]').length), 0);
+    });
+    await step('it’s on the difficulty page and in the game menu too, and doesn’t lose the game', async () => {
+      await act('daily').tap(); await page.locator('[data-act=pickKind][data-v=thermo]').tap(); assert.equal(await page.locator('#sheet [data-act=tour][data-k=thermo]').count(), 1); await act('closeSheet').first().tap();
+      await page.locator('[data-act=variant][data-v=arrow]').tap(); await page.locator('[data-act=newGame][data-d=easy]').tap(); await page.locator('#board').waitFor(); const { id } = await game(); await act('menu').tap(); await page.locator('#sheet [data-act=tour]').tap(); assert.equal((await game()).lesson, 'arrow');
+      await act('leave').tap(); assert.ok(await page.evaluate((id) => JSON.parse(localStorage['9x9:games']).some((x) => x.id === id), id)); });
+  },
+  keys: async ({ page, act, start, shot, step }) => {
+    const sizes = () => page.locator('.key').evaluateAll((k) => k.map((x) => { const r = x.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)]; }));
+    await step('number keys are big enough for a thumb, on two rows', async () => {
+      await start('easy', 'classic');
+      for (const [w, h] of [[320, 568], [375, 553], [390, 664], [430, 932]]) { await page.setViewportSize({ width: w, height: h }); const k = await sizes(); assert.equal(new Set(k.map((x) => x[2])).size, 2); assert.ok(k.every((x) => x[0] >= 56 && x[1] >= 44), `${w}: ${k[0]}`); await shot(`keys-${w}`); } });
+    await step('someone who had the old single row gets them too, and 3×3 stays 3×3', async () => {
+      for (const [pad, rows] of [['row', 2], ['grid', 3]]) { await page.setViewportSize({ width: 390, height: 664 }); await page.evaluate((pad) => { const s = JSON.parse(localStorage['9x9:settings'] || '{}'); delete s.keys; localStorage['9x9:settings'] = JSON.stringify({ ...s, pad }); }, pad); await page.reload(); await page.locator('.continue').tap(); await page.locator('#board').waitFor(); assert.equal(new Set((await sizes()).map((x) => x[2])).size, rows); } });
+    await step('one row is still there to choose', async () => { await act('menu').tap(); await page.locator('#sheet [data-act=settings]').tap(); await page.locator('#sheet [data-v=row]').tap(); await act('closeSheet').first().tap(); assert.equal(new Set((await sizes()).map((x) => x[2])).size, 1); });
   },
   watch: async ({ page, act, shot, step }) => {
     await step('every technique has a worked example', async () => {

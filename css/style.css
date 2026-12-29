@@ -44,7 +44,7 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .page-head .icon-btn { margin-right: -.6rem; }
 .page-head h1 button { min-height: 2.75rem; padding-right: 1rem; letter-spacing: inherit; }
 .version { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; } .version strong { font-size: 1.25rem; } .version span { color: var(--soft); }
-.card.boss { margin-top: .6rem; } .card.boss > .ic:last-child { width: 1.2rem; height: 1.2rem; } .face { font-size: 1.6rem; line-height: 1; width: 1.7rem; text-align: center; flex: none; } .face.big { font-size: 4rem; width: auto; }
+.card.boss { margin-top: .6rem; } .card.learn { margin: .8rem 0; } .card.boss > .ic:last-child { width: 1.2rem; height: 1.2rem; } .face { font-size: 1.6rem; line-height: 1; width: 1.7rem; text-align: center; flex: none; } .face.big { font-size: 4rem; width: auto; }
 .cup .ic { width: 2rem; height: 2rem; display: block; } .cup.none { color: var(--line); } .cup.bronze { color: #b0703c; } .cup.silver { color: #8d99a8; } .cup.gold { color: #d19a00; }
 .shelf { list-style: none; padding: .9rem .3rem .5rem; margin-top: .8rem; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem .3rem; border-bottom: .4rem solid var(--line); border-radius: 0 0 .3rem .3rem; } .shelf li { display: grid; justify-items: center; line-height: 1.25; font-size: .85rem; } .shelf .cup .ic { width: 2.6rem; height: 2.6rem; } .shelf li > span:last-child { color: var(--soft); }
 .badges .ic { color: var(--soft); } .badges .got .ic { color: var(--pen); } .savers { margin-bottom: 1.2rem; }
@@ -212,6 +212,18 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 [data-pad=grid] .pad { grid-template-columns: repeat(3, 1fr); flex: 0 1 12.500rem; min-height: 8.800rem; } [data-pad=grid] .key { flex-direction: row; gap: .5rem; } [data-pad=grid] .key small { margin: 0; }
 [data-pad=grid].game { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 17.500rem, 44rem); }
 .hintbox { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .6rem; padding: .3rem .5rem 0; } .hint-text { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; } .hint-text p { margin-top: .3rem; line-height: 1.45; } .hintbox > .btn { flex: none; width: 100%; }
+
+/* Five keys over four, so each one is nearly twice as wide as in a single row. */
+@media not all and (min-aspect-ratio: 1/1) {
+  [data-pad=two] .pad:not([data-n="6"]) { grid-template-columns: repeat(20, 1fr); flex: 0 1 8.6rem; min-height: 6.2rem; gap: 6px 0; margin: 0 -3px; } [data-pad=two] .pad:not([data-n="6"]) .key { grid-column: span 4; margin: 0 3px; } [data-pad=two] .pad:not([data-n="6"]) .key:nth-child(n + 6) { grid-column: span 5; }
+  [data-pad=two].game { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 17.6rem, 44rem); }
+  [data-pad=two].game[data-guide] { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 22.6rem, 44rem) !important; }
+}
+/* A lesson needs the room for its words on the very smallest phones. */
+@media (max-height: 619px) and (max-aspect-ratio: 999/1000) {
+  .game[data-pad=two][data-guide] { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 21.5rem, 44rem) !important; }
+  .game[data-pad=two][data-guide] .pad:not([data-n="6"]) { grid-template-columns: repeat(9, 1fr); gap: 4px; margin: 0; flex: 0 1 5.6rem; min-height: 3.4rem; } .game[data-pad=two][data-guide] .pad:not([data-n="6"]) .key:nth-child(n) { grid-column: auto; margin: 0; }
+}
 
 @media (min-aspect-ratio: 1/1) {
   .game, [data-pad=grid].game { --size: min(100dvh - 4.8rem - env(safe-area-inset-top) - env(safe-area-inset-bottom), 100vw - 19rem, 48rem); display: grid; grid-template: auto 1fr / auto minmax(16rem, 24rem); justify-content: center; align-items: start; column-gap: 1.2rem; }

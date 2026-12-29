@@ -1,9 +1,11 @@
 // The version that's running, shown by tapping 9×9 on the home page. Raise `n`
 // for every release and say what's new in it. `npm test` checks that you did.
 export const RELEASE = {
-  n: 18,
+  n: 19,
   on: '2026-12-29',
   news: [
+    'Every type now has its own very easy lesson. Pick a type and tap Show me.',
+    'Bigger number keys, in two rows. One row is still there in Settings.',
     'Two new types: Thermo, where numbers climb a thermometer, and Arrow, where they add up to the circle.',
     'Your year in sudoku now plays out as an animation.',
     'A boss puzzle arrives every Sunday. Can you beat it?',

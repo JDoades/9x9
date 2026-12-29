@@ -6,7 +6,7 @@ import { load, save, exportAll, importAll, wipe, DEFAULTS, run, fillPool, takePu
 import { explain, explainWrong } from './explain.js';
 import { asked, found, weakest, boardAt, stuckMoments } from './coach.js';
 import * as fx from './effects.js';
-import { LESSONS } from './tour.js';
+import { LESSONS, reason, shapeOf } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
 import { RELEASE } from './version.js';
@@ -44,6 +44,8 @@ function sortDailies(all) {
 // ------------------------------------------------------------------- state
 
 let S = { ...DEFAULTS, ...load('settings', {}) };
+// This was `pad`, and one row unless changed. The new name lets everyone start with bigger keys.
+if (S.pad) { if (S.pad === 'grid') S.keys = 'grid'; delete S.pad; }
 let games = load('games', []);
 // The first guided game was one lesson with different steps. Any still open carry on as ordinary games.
 games.forEach((x) => { if (x.kind === 'tour' && !LESSONS[x.lesson]) x.tour = null; });
@@ -254,24 +256,30 @@ function dailySheet(again) {
   const { k, variant, diff } = pick, done = solvedOn(k, variant, diff), open = openDaily(k, variant, diff);
   openSheet(sheetHead('Pick your difficulty') + `${dailyBoxes(k, variant, diff)}
     <button class="btn primary go" data-act="playPick">${icon(done ? 'tick' : 'play')}${done ? 'See your result' : open ? 'Carry on' : 'Play'}</button>${shareDayButton(k)}${hatLine(k, variant)}
-    <h3>Type of sudoku</h3>${kinds('pickKind', variant)}<p class="hintline">${variantOf(variant).blurb}</p>${packs(variant)}`);
+    <h3>Type of sudoku</h3>${kinds('pickKind', variant)}<p class="hintline">${variantOf(variant).blurb}</p>${packs(variant)}${lessonLink(variant)}`);
   if (again) $(`#sheet [data-act=${again}][aria-pressed=true]`).focus({ preventScroll: true });
 }
 
+/** The way into a type's own lesson. It stands out until they've solved one. */
+function lessonLink(v) {
+  if (v === 'classic') return '';
+  return records.some((r) => r.v === v) ? `<button class="text-btn" data-act="tour" data-k="${v}">How ${variantName(v)} works</button>`
+    : `<button class="row card learn" data-act="tour" data-k="${v}">${icon('tabLearn')}<span class="grow"><strong>New to ${variantName(v)}?</strong><span>Learn it on a very easy one.</span></span><span class="end">Show me</span></button>`;
+}
 function viewHome() {
   const cur = games[0], today = dayKey(), st = streaks().now, won = resultsOn(today).length, kind = variantOf(prefs.variant);
   const fresh = !records.length && !prefs.taught && (!cur || (cur.kind === 'tour' && !cur.lesson));
   app.innerHTML = pageHead('<button data-act="about" aria-label="9×9. Version and what’s new">9×9</button>') + `
   ${fresh ? `<button class="row card" data-act="tour">${icon('tabLearn')}<span class="grow"><strong>New to sudoku?</strong><span>We’ll start from the very beginning.</span></span><span class="end">Start</span></button>` : ''}
   ${cur ? `<button class="continue" data-act="resume" data-id="${cur.id}">${mini(cur)}
-    <span class="grow"><strong>Continue</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${gameTitle(cur)}` : gameTitle(cur)}${cur.variant !== 'classic' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
+    <span class="grow"><strong>Continue</strong><span>${cur.kind === 'daily' ? `${cur.date === today ? 'Today’s' : 'Daily'} ${gameTitle(cur)}` : gameTitle(cur)}${cur.variant !== 'classic' && cur.kind !== 'tour' ? `, ${variantName(cur.variant)}` : ''}</span><span class="num">${fmt(cur.t)}, ${filled(cur)}% filled</span></span>${icon('play')}</button>` : ''}
   ${games.length > 1 ? `<button class="text-btn" data-act="saved">${plural(games.length - 1, 'other game')} in progress</button>` : ''}
   ${reviewCard()}
   ${standalone() ? '' : `<button class="text-btn" data-act="install">Install 9×9 to play full screen and offline</button>`}
   <button class="row card daily" data-act="daily">${icon('tabDaily')}<span class="grow"><strong>Play today’s daily</strong><span>${won ? `${won} solved today` : 'A new one at every difficulty'}</span></span>${st ? `<span class="flame" role="img" aria-label="${plural(st, 'day')} in a row">${icon('flame')}${st}</span>` : ''}${icon('next')}</button>
   ${bossCard()}
   <h2 class="section">New puzzle</h2>
-  ${kinds('variant', kind.id)}<p class="hintline">${kind.blurb}</p>${packs(kind.id)}
+  ${kinds('variant', kind.id)}<p class="hintline">${kind.blurb}</p>${packs(kind.id)}${lessonLink(kind.id)}
   <div class="list">${levelsFor(kind.id).map((l) => { const b = bestTime(l.id, kind.id), k = LEVELS.indexOf(l); return `<button class="row" data-act="newGame" data-d="${l.id}">${dots(k + 1)}
     <span class="grow"><strong>${l.name}${dailyWaiting(kind.id, l.id) ? ' <small class="tag">Daily</small>' : ''}</strong><span>${kind.blurbs?.[k] || l.blurb}</span></span><span class="end num">${b < Infinity ? `<small>Best</small> ${fmt(b)}` : ''}</span></button>`; }).join('')}</div>
   <h2 class="section">From paper</h2>
@@ -422,7 +430,7 @@ function viewLearn() {
     <li>The first tap on <strong>Hint</strong> only points to an area, and doesn’t count. <strong>Name it</strong> gives the technique, and <strong>Show me how</strong> plays it on the board.</li>
     <li>When a number is marked wrong, select it and <strong>Hint</strong> turns into <strong>Why?</strong></li>
     <li>With a keyboard: arrows to move, 1–9 to enter, N for notes, P for possibles, C for colours, H for a hint, Z to undo.</li></ul></details>
-  <details><summary>The other types</summary><ul class="tips">${VARIANTS.slice(1).map((v) => `<li><strong>${v.name}.</strong> ${{ killer: 'Each dotted cage adds up to the small number in its corner, and no number repeats inside it. Select a cell to see what its cage could still be, in the bar at the top.', thermo: 'Start at the round bulb and every number has to be higher than the one before it, all the way to the tip. They can skip, so 2, 5, 6 is fine.', arrow: 'Add up the numbers along the arrow and you get the one in its circle. A number can appear twice on an arrow, as long as it’s not twice in a row, column or box.', six: 'A quick one: 1 to 6 in every row, column and box of six.' }[v.id] || v.blurb}</li>`).join('')}</ul></details>
+  <h2 class="section">The other types</h2><p class="hintline">Each one has a very easy puzzle that shows you how it works.</p><div class="techs types">${VARIANTS.slice(1).map((v) => `<div class="tech"><span class="grow"><strong>${v.name}</strong><span>${{ killer: 'Each dotted cage adds up to the small number in its corner, and no number repeats inside it. Select a cell to see what its cage could still be, in the bar at the top.', thermo: 'Start at the round bulb and every number has to be higher than the one before it, all the way to the tip. They can skip, so 2, 5, 6 is fine.', arrow: 'Add up the numbers along the arrow and you get the one in its circle. A number can appear twice on an arrow, as long as it’s not twice in a row, column or box.', six: 'A quick one: 1 to 6 in every row, column and box of six.' }[v.id] || v.blurb}</span></span><button class="btn small" data-act="tour" data-k="${v.id}" aria-label="Learn ${v.name}">Show me</button></div>`).join('')}</div>
   <h2 class="section">Techniques</h2>
   <p class="hintline">Tap a name to watch it worked through. Practise drops you into a real puzzle at the exact moment you need it.</p>
   ${groups.map(([lv, n]) => `<h3>${n}</h3><div class="techs">${TECHNIQUES.filter((t) => t.level === lv && !t.killer && !t.line).map(row).join('')}</div>`).join('')}
@@ -586,7 +594,7 @@ const demo = (p, extra) => ({ variant: p.variant, diff: p.diff, given: p.given, 
 const backBar = (title, right = '') => `<header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button><div class="title"><strong>${title}</strong><span id="sub"></span></div>${right}</header>`;
 
 function viewGame() {
-  app.innerHTML = `<div class="game" data-sym="${symbols}" data-pad="${S.pad}" ${stopNow() ? 'data-guide' : ''} ${g.lesson === 'rules' ? 'data-simple' : ''}>
+  app.innerHTML = `<div class="game" data-sym="${symbols}" data-pad="${S.keys}" ${stopNow() ? 'data-guide' : ''} ${LESSONS[g.lesson]?.simple ? 'data-simple' : ''}>
   <header class="bar"><button class="icon-btn" data-act="leave" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>${gameTitle(g)}</strong><span id="sub"></span></div>
     <button class="clock num" id="clock" data-act="pause" ${S.timer ? '' : 'hidden'}></button>
@@ -601,7 +609,7 @@ function controls() {
   const tool = (act, ic, name, extra = '') => `<button class="tool" data-act="${act}" id="t-${act}" ${extra}>${icon(ic)}<span>${name}</span></button>`;
   $('#controls').innerHTML = `<div class="guide" id="guide" hidden></div><div class="tools">${tool('undo', 'undo', 'Undo')}${tool('redo', 'redo', 'Redo')}${tool('erase', 'erase', 'Erase')}
     ${tool('notes', 'notes', 'Notes', 'aria-pressed="false"')}${tool('poss', 'possibles', 'Possibles', 'aria-pressed="false"')}${tool('colour', 'colour', 'Colour', 'aria-pressed="false"')}${tool('hint', 'hint', 'Hint')}</div>
-     <div class="pad" id="pad" style="--n:${topo().n}">${Array.from({ length: topo().n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"></button>`).join('')}</div>
+     <div class="pad" id="pad" data-n="${topo().n}" style="--n:${topo().n}">${Array.from({ length: topo().n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"></button>`).join('')}</div>
     <button class="btn primary wide" id="to-result" data-act="result" hidden>See your result</button>
     <div class="hintbox" id="hintbox" hidden></div>`;
   let timer;
@@ -642,7 +650,7 @@ function drawScene(step, sc, t) {
 function paint() {
   if (view === 'create') return paintDraft();
   if (!onBoard()) return;
-  const stop = view === 'game' ? stopNow(true) : null, lit = stop?.only && !hint ? new Set(stop.only.flatMap((u) => topo().units[u].cells)) : null;
+  const stop = view === 'game' ? stopNow(true) : null, lit = stop?.only && !hint ? new Set([...stop.only.flatMap((u) => topo().units[u].cells), ...(stopShape(stop)?.cells || [])]) : null;
   const t = topo(), vals = hint?.vals || g.values, one = sel.size === 1 ? cursor : -1;
   const active = lock || (one >= 0 ? vals[one] : 0);
   const all = possEverywhere(), cands = g.poss || hint ? candidates(vals, t) : null;
@@ -725,7 +733,7 @@ function paint() {
   $('#pad').dataset.mode = mode;
   for (const k of $('#pad').children) {
     const d = +k.dataset.d, left = t.n - countOf(d), colour = mode === 'colour', clear = d === t.n;
-    k.className = `key${colour ? clear ? ' clear' : ` c${d}` : ''}${!colour && lock === d ? ' locked' : ''}${!colour && (led() ? slip && [...lit].some((i) => g.values[i] === d) : left <= 0) ? ' spent' : ''}`;
+    k.className = `key${colour ? clear ? ' clear' : ` c${d}` : ''}${!colour && lock === d ? ' locked' : ''}${!colour && (led() ? slip && !!whyNotHere(stop, d) : left <= 0) ? ' spent' : ''}`;
     k.innerHTML = colour ? (clear ? icon('close') : '') : `<b>${sym(d)}</b>${S.counts && left > 0 ? `<small>${left}</small>` : ''}`;
     k.setAttribute('aria-label', colour ? (clear ? 'Remove colour' : `Colour ${d}`) : `${sym(d)}, ${Math.max(0, left)} left${lock === d ? ', locked' : ''}`);
   }
@@ -851,7 +859,7 @@ function setValue(i, d) {
   saveGame(); paint();
   if (told) nudge(i);
   // Still learning, so say what's wrong instead of leaving them to ask.
-  if (told && g.lesson === 'rules') { const c = clash({ only: topo().unitsOf[i] }, d, i); if (c.type) toast(`${taken(d, c)} Tap another number to swap it.`); }
+  if (told && LESSONS[g.lesson]?.simple) { const c = reason(d, i, topo().unitsOf[i], g.values, topo()); if (c) toast(`${c.say} ${words('Tap another number to swap it.')}`); }
   if (wrong && S.errors === 'answers' && S.limit && !g.noLimit && g.mistakes >= S.limit) return limitReached();
   if (!wrong) goalCheck(i);
   afterMove(i, wrong);
@@ -1021,15 +1029,15 @@ function resultSheet(note, fresh, grand) {
   const buttons = kind === 'boss' ? [btn('shareResult', 'Share result', 1)] : kind === 'practice' ? [btn('practise', 'Practise another', 1, `data-k="${g.practice}"`)]
     : kind === 'daily' ? [solvedOn(g.date, g.variant, g.diff) ? btn('shareResult', ranked() ? 'Share result' : 'Share your first result', ranked()) : '', won?.hat ? btn('shareHat', '🎩 Share your hat-trick', 0, `data-k="${g.date}" data-t="${g.variant}"`) : '', btn('moreDaily', g.date === dayKey() ? 'Today’s other puzzles' : 'More from that day')]
       : g.beat && !g.revealed ? [btn('shareResult', 'Share result', 1), btn('again', `New ${name}`)]
-        : kind === 'tour' ? [btn('again', 'Play a Beginner puzzle', 1), g.lesson === 'tools' ? '' : btn('tour', 'Learn tricks, notes and hints', 0, 'data-k="tools"')]
+        : kind === 'tour' ? [btn('again', LESSONS[g.variant] ? `Play a Beginner ${variantName(g.variant)}` : 'Play a Beginner puzzle', 1), g.lesson !== 'rules' ? '' : btn('tour', 'Learn tricks, notes and hints', 0, 'data-k="tools"')]
         : [btn('again', `${kind === 'normal' ? 'Another' : 'New'} ${name}`, 1), g.revealed ? '' : btn('shareResult', 'Share result')];
   openSheet(`<div class="result ${grand ? 'grand' : ''}"><h2>${g.revealed ? 'Here’s the answer' : kind === 'boss' ? `${bossOf(g.date).name}, beaten` : kind === 'tour' ? 'You did it!' : 'Solved'}</h2>
-    ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${howItWent(g.mistakes, g.hints, g.usedPoss)}</p>`}
+    ${g.revealed ? '<p>This one won’t count in your stats.</p>' : kind === 'tour' ? `<p>${g.lesson === 'tools' ? 'You know every tool there is. Now for a puzzle of your own.' : LESSONS[g.variant] ? `That’s how ${variantName(g.variant)} works. The rest are the same, just with more gaps.` : 'That’s a whole sudoku solved. Every other one works the same way, just with more gaps.'}</p>` : `<p class="time num">${fmt(g.t)}</p><p>${note ? `${note} ` : ''}${howItWent(g.mistakes, g.hints, g.usedPoss)}</p>`}
     ${kind === 'daily' && ranked() && streaks().now > 1 ? `<p class="streak">${icon('flame')}${streaks().now} days in a row</p>` : ''}
     ${!g.revealed && g.marks && (ranked() || ['normal', 'custom', 'challenge'].includes(kind)) ? gridHTML(g.marks) : ''}
     ${fresh.map((b) => `<div class="won">${b.art || dots(9)}<span><strong>${b.name}</strong><span>${b.how}</span></span></div>`).join('')}
     ${stuck ? stuckCard(stuck) : tip ? `<button class="row card" data-act="practise" data-k="${tip.key}">${icon('tabLearn')}<span class="grow"><strong>Practise ${inText(tip.key)}</strong><span>It’s needed ${tip.n} hints so far</span></span><span class="end">Go</span></button>` : ''}
-    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${kind === 'tour' && g.lesson !== 'tools' && !g.revealed ? btn('shareFirst', 'Share') : ''}${btn('quit', 'Done')}</div></div></div>`);
+    <div class="stack">${buttons.join('')}<div class="duo">${replays.some((x) => x.id === g.id) ? btn('replay', 'Watch it back', 0, `data-id="${g.id}" data-from="result"`) : ''}${kind === 'tour' && g.lesson === 'rules' && !g.revealed ? btn('shareFirst', 'Share') : ''}${btn('quit', 'Done')}</div></div></div>`);
   if (grand) fx.countUp($('.time'), g.t, fmt);
   if (big() && !g.revealed && animated()) fx.rain(sheet);
 }
@@ -1168,14 +1176,13 @@ function stopNow(move) {
 }
 /** Is the lesson asking a question or explaining something? Then the board isn't theirs yet. */
 const led = () => { const s = view === 'game' && !g.done && stopNow(); return !!s && !s.done && !s.end; };
-/** The number that rules `d` out, looking along each of `only`. */
-const clash = (s, d, but) => { for (const u of s.only) { const { type, cells } = topo().units[u], at = cells.find((i) => i !== but && g.values[i] === d); if (at != null) return { at, type: type === 'col' ? 'column' : type }; } return {}; };
-const taken = (d, { type }) => `There’s already ${an(d)} in this ${type}.`;
+const stopShape = (s) => shapeOf(s.at ?? s.cell, topo());
+const whyNotHere = (s, d) => reason(d, s.at, s.only, g.values, topo());
 function stopScene(s, lit) {
   if (s.scene) return s.scene(g.values);
   if (!lit) return null;
   const asking = s.at != null && !g.values[s.at], line = asking && s.from;
-  return { tint: [...lit], bad: asking && slip ? [clash(s, slip).at] : [], src: line ? [line.at] : [], beams: line ? [line] : [], fresh: slip ? 0 : 1 };
+  return { tint: [...lit], bad: asking && slip ? [whyNotHere(s, slip)?.at] : [], src: line ? [line.at] : [], beams: line ? [line] : [], fresh: slip ? 0 : 1, [topo().cages ? 'cages' : 'lines']: [stopShape(s)].filter(Boolean) };
 }
 function guideOn(stops) {
   while (stops[g.tour].done?.(g, { sel, hint, mode })) { g.tour++; saveGame(); }
@@ -1186,7 +1193,7 @@ function guideOn(stops) {
     if (i != null) { sel = new Set([i]); cursor = i; } else if (!s.done) { sel = new Set(); cursor = -1; }
   }
   const right = s.at != null && g.values[s.at] > 0;
-  const say = right ? s.yes : slip ? `${taken(slip, clash(s, slip))} The faded numbers are all taken, so try one that isn’t.` : s.say;
+  const say = right ? s.yes : slip ? `${whyNotHere(s, slip).say} ${words('The faded numbers won’t fit, so try another.')}` : s.say;
   if (box._say === say) return;
   box._say = say;
   // The words stay put and only change, so that screen readers read each one out.
@@ -1383,11 +1390,11 @@ function readPhoto(file) {
   });
 }
 function viewCreate() {
-  app.innerHTML = `<div class="game" data-pad="row"><header class="bar"><button class="icon-btn" data-act="go" data-v="home" aria-label="Back">${icon('back')}</button>
+  app.innerHTML = `<div class="game" data-pad="${S.keys}"><header class="bar"><button class="icon-btn" data-act="go" data-v="home" aria-label="Back">${icon('back')}</button>
     <div class="title"><strong>Your puzzle</strong><span id="sub"></span></div><button class="icon-btn" data-act="scan" aria-label="Scan from a photo">${icon('camera')}</button><button class="text-btn" data-act="draftPaste">Paste</button><button class="text-btn" data-act="draftClear">Clear</button></header>
   <div class="board-wrap">${boardHTML(draft.variant)}</div>
   <div class="controls">${kinds('draftVariant', draft.variant, TYPED)}
-    <div class="pad" id="pad" style="--n:${topology(draft.variant).n}">${Array.from({ length: topology(draft.variant).n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"><b>${k + 1}</b></button>`).join('')}</div>
+    <div class="pad" id="pad" data-n="${topology(draft.variant).n}" style="--n:${topology(draft.variant).n}">${Array.from({ length: topology(draft.variant).n }, (_, k) => `<button class="key" data-act="key" data-d="${k + 1}"><b>${k + 1}</b></button>`).join('')}</div>
     <div class="pair"><button class="btn" data-act="erase">Blank, next cell</button><button class="btn primary" data-act="draftPlay">Check and play</button></div></div></div>`;
   bindBoard(); paintDraft();
 }
@@ -1579,7 +1586,7 @@ function settings() {
   ${S.errors === 'answers' ? pick('limit', 'Mistake limit', [[0, 'None'], [3, '3'], [5, '5']]) : ''}
   <h3>Notes</h3>${sw('possDefault', 'Start with possibles on', 'You can switch them on or off in any game.')}${pick('possAll', 'Possibles show in', [[false, 'Selected cell'], [true, 'Every cell']])}${sw('tidy', 'Tidy notes as I go', 'Placing a number clears it from notes nearby.')}${sw('autoFinish', 'Offer to finish easy endings')}
   <h3>Entering numbers</h3>${pick('numberFirst', 'Pick first', [[false, 'Cell'], [true, 'Number']], S.numberFirst ? 'Tap a number, then every cell it goes in.' : 'Tap a cell, then its number. Hold a number to lock it.')}
-  ${pick('pad', 'Number pad', [['row', 'One row'], ['grid', '3×3']])}${sw('counts', 'Show how many are left')}
+  ${pick('keys', 'Number pad', [['two', 'Two rows'], ['grid', '3×3'], ['row', 'One row']])}${sw('counts', 'Show how many are left')}
   <h3>Highlighting</h3>${sw('hlPeers', 'Row, column and box')}${sw('hlSame', 'Matching numbers')}${sw('hlNotes', 'Matching notes')}
   <h3>Appearance</h3>${pick('theme', 'Theme', [['auto', 'Auto'], ['day', 'Day'], ['paper', 'Paper'], ['night', 'Night'], ['black', 'Black']])}
   <div class="set col"><span>Pen colour</span><div class="inks" role="group" aria-label="Pen colour">${['blue', 'green', 'purple', 'pink', 'orange', 'red', 'teal', 'gold'].map((a) => !owned('accent', a) ? `<button data-act="locked" data-id="accent:${a}" data-accent="${a}" aria-label="${upper(a)}, locked">${icon('lock')}</button>` : `<button data-act="pick" data-k="accent" data-v="${a}" data-accent="${a}" aria-pressed="${S.accent === a}" aria-label="${upper(a)}"><b>9</b></button>`).join('')}</div></div>
@@ -1632,7 +1639,8 @@ const actions = {
     });
   },
   tour: ({ k = 'rules' }) => {
-    closeSheet(); prefs.taught = true; savePrefs();
+    closeSheet(); if (!variantOf(k)) { prefs.taught = true; savePrefs(); }
+    if (g && view === 'game' && !g.done) saveGame();
     games = games.filter((x) => x.kind !== 'tour' || x.lesson !== k);
     openGame(LESSONS[k].puzzle, { kind: 'tour', lesson: k, tour: 0, poss: false, possAll: false, usedPoss: false });
   },
@@ -1666,7 +1674,7 @@ const actions = {
   sceneBack: () => moveScene(hint.at - 1), sceneNext: () => moveScene(hint.at + 1), sceneReplay: () => { hint.at = 0; hint.auto = animated(); paint(); }, hintClose: () => { hint = null; paint(); }, hintApply: applyHint,
   menu: () => openSheet(sheetHead(gameTitle(g)) + `<div class="menu">
     ${g.done ? '' : `<button data-act="possAll">${possEverywhere() ? 'Show possibles in the selected cell only' : 'Show possibles in every cell'}</button>` + '<button data-act="doCheck">Check my answers</button><button data-act="fillNotes">Write in all the notes</button><button data-act="clearNotes">Clear all notes</button><button data-act="clearColours">Clear colours</button>'}
-    ${g.kind === 'practice' ? '' : '<button data-act="sharePuzzle">Share this puzzle</button>'}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show the answer</button>'}</div>`),
+    ${g.kind === 'practice' ? '' : '<button data-act="sharePuzzle">Share this puzzle</button>'}${g.variant === 'classic' || g.kind === 'tour' ? '' : `<button data-act="tour" data-k="${g.variant}">How ${variantName(g.variant)} works</button>`}<button data-act="settings">Settings</button><button data-act="askRestart">Start again</button>${g.done ? '' : '<button data-act="askReveal">Show the answer</button>'}</div>`),
   doCheck: () => { closeSheet(); check(); },
   fillNotes: () => { closeSheet(); const c = candidates(g.values, topo()); edit(() => g.values.forEach((v, i) => { if (!v) g.notes[i] = c[i] & ~g.elim[i]; })); g.poss = false; sawPoss(topo().cells); saveGame(); paint(); },
   clearNotes: () => { closeSheet(); edit(() => { g.notes.fill(0); g.elim.fill(0); }); saveGame(); paint(); },

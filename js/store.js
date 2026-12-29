@@ -24,7 +24,7 @@ export function wipe() {
 
 export const DEFAULTS = {
   errors: 'answers', limit: 0, tidy: true, possDefault: false, possAll: false, autoFinish: true,
-  numberFirst: false, pad: 'row', counts: true,
+  numberFirst: false, keys: 'two', counts: true,
   hlPeers: true, hlSame: true, hlNotes: true,
   timer: true, ghost: true, confetti: 'paper', haptics: true, awake: true,
   sounds: true, // was `sound`, and off. The new name lets everyone start with it on

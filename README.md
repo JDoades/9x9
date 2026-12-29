@@ -36,7 +36,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/explain.js` | Breaks a hint, or a wrong number, into animated steps |
 | `js/examples.js` | A position for each technique. Made by `scripts/examples.mjs`, not by hand |
 | `js/coach.js` | What to practise, and where a finished game got stuck |
-| `js/tour.js` | The two guided lessons: the rules, then the tools |
+| `js/tour.js` | The guided lessons: the rules, the tools, and one for each type |
 | `js/effects.js` | Animations for dealing, playing and winning. Dailies get the big ones, other games stay quiet |
 | `js/scan.js` | Finds a grid in a photo and reads it |
 | `js/digits.js` | The digit reader's weights |

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { asked, found, weakest, boardAt, stuckMoments } from '../js/coach.js';
-import { LESSONS } from '../js/tour.js';
+import { LESSONS, reason, shapeOf } from '../js/tour.js';
 import EXAMPLES from '../js/examples.js';
 import { unpackCages } from '../js/cages.js';
 import { unpackLines } from '../js/lines.js';
@@ -33,23 +33,33 @@ test('long pauses are found, and each names a move that was really there', () =>
 });
 
 test('the lessons are sound', () => {
-  const topo = E.topology('classic');
-  for (const { puzzle, stops } of Object.values(LESSONS)) {
-    const vals = [...puzzle.given].map(Number);
-    assert.equal(E.inspect(vals.slice()).solution.join(''), puzzle.solution);
+  for (const v of E.VARIANTS.slice(1)) assert.equal(LESSONS[v.id].puzzle.variant, v.id);
+  for (const [k, { puzzle, stops, simple }] of Object.entries(LESSONS)) {
+    const topo = E.topology(puzzle.variant, puzzle.cages, puzzle.lines), vals = [...puzzle.given].map(Number), all = Array.from({ length: topo.n }, (_, d) => d + 1);
+    assert.equal(E.inspect(vals.slice(), puzzle.variant, puzzle.cages, puzzle.lines).solution.join(''), puzzle.solution, k);
     for (const s of stops) {
       assert.ok(s.say.length < 175, s.say);
       if (s.scene) assert.ok(s.scene(vals));
       if (s.at == null) continue;
       // Exactly one number fits what's in view, and that's the answer.
-      const seen = new Set(s.only.flatMap((u) => topo.units[u].cells.map((i) => vals[i])));
-      assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].filter((d) => !seen.has(d)), [+puzzle.solution[s.at]], s.say);
+      assert.deepEqual(all.filter((d) => !reason(d, s.at, s.only, vals, topo)), [+puzzle.solution[s.at]], s.say);
+      if (s.from) assert.equal(all.filter((d) => !reason(d, s.at, s.only.filter((u) => u !== s.from.unit), vals, topo)).length, 2, 'the line drawn is what settles it');
       assert.ok(!vals[s.at] && s.yes);
       if (s.from) assert.ok(topo.units[s.from.unit].cells.includes(s.at) && vals[s.from.at]);
       vals[s.at] = +puzzle.solution[s.at];
     }
     assert.ok(stops[stops.length - 1].end);
+    if (!simple) continue;
+    // Left alone, the rest needs nothing harder than the first thing anyone learns.
+    let left = 0;
+    while (topo.cells.some((i) => !vals[i])) { const step = E.nextStep(E.makeState(vals, topo), topo, 1); assert.ok(step?.place, k); vals[step.place.i] = step.place.d; left++; }
+    assert.ok(left <= 9, k);
   }
+  // Every wrong number in a filled-in line or cage gets a reason.
+  const { puzzle: arrow } = LESSONS.arrow, at = E.topology('classic', null, arrow.lines), full = [...arrow.solution].map(Number);
+  for (const i of arrow.lines.flatMap((l) => l.cells)) for (let d = 1; d <= 9; d++) assert.equal(!!reason(d, i, [], full, at), d !== full[i]);
+  assert.equal(shapeOf(0, E.topology('classic')), null);
+  const topo = E.topology('classic');
   // What's left after the first lesson is always the only gap in a row, column or box.
   const { puzzle, stops } = LESSONS.rules, vals = [...puzzle.given].map(Number);
   for (const s of stops) if (s.at != null) vals[s.at] = +puzzle.solution[s.at];
