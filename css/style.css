@@ -39,7 +39,7 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 
 /* ---- the way in */
 .home { display: flex; flex-direction: column; min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6.25rem); } .home .middle { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1rem; padding-bottom: 1rem; }
-.home .middle > .art { width: min(11rem, 26dvh); height: auto; margin-bottom: .8rem; } .home .streak { margin: .4rem 0 0; } .home > .text-btn { align-self: center; }
+.home .middle > .art { width: min(11rem, 26dvh); height: auto; margin-bottom: .8rem; } .home .streak { margin: .4rem 0 0; } .home > .text-btn { align-self: center; } .home .middle .row.card { margin: 0; }
 .btn.play { width: 100%; min-height: 5.2rem; border-radius: 1.3rem; font-size: 1.7rem; display: flex; align-items: center; justify-content: center; gap: .7rem; } .btn.play .ic { width: 1.9rem; height: 1.9rem; } .btn.big { width: 100%; min-height: 3.8rem; font-size: 1.15rem; }
 .page-head.step { justify-content: flex-start; gap: .2rem; } .page-head.step .icon-btn { margin: 0 0 0 -.7rem; } .page-head.step h1 { font-size: 1.7rem; }
 .types { display: grid; gap: .6rem; } .types .row.card { padding: .8rem; gap: 1rem; } .types strong, .chosen strong { font-size: 1.15rem; } .types .art, .chosen .art { width: 4.4rem; height: 4.4rem; flex: none; }
@@ -216,7 +216,7 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .pad { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 4px; flex: 0 1 5.6rem; min-height: 3.4rem; }
 .key { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: .6rem; background: var(--raise); line-height: 1; min-height: 2.75rem; }
 .key b { font-size: 1.75rem; font-weight: 600; color: var(--pen); } .key small { margin-top: .22rem; font-size: .76rem; font-variant-numeric: tabular-nums; }
-.key:active { background: var(--wash); } .key.locked { background: var(--pen); } .key.locked b, .key.locked small { color: var(--on-pen); } .key.spent:not(.locked) { background: none; } .key.spent:not(.locked) b { color: var(--soft); opacity: .45; }
+.key:active { background: var(--wash); } .key.spent { background: none; } .key.spent b { color: var(--soft); opacity: .45; }
 [data-mode=colour] .key:not(.clear) { background: var(--under); }
 [data-pad=grid] .pad { grid-template-columns: repeat(3, 1fr); flex: 0 1 12.500rem; min-height: 8.800rem; } [data-pad=grid] .key { flex-direction: row; gap: .5rem; } [data-pad=grid] .key small { margin: 0; }
 [data-pad=grid].game { --size: min(100vw - 12px, 100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 17.500rem, 44rem); }

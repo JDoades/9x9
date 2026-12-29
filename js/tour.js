@@ -47,7 +47,7 @@ export const LESSONS = {
     puzzle: { variant: 'classic', diff: 'beginner', solution,
       given: '058043000000005807704028359500016078187209465640850002895370601302600000000580790' },
     stops: [
-      { say: 'Here’s a handy trick. Pick a number and see where it can go. The 8s around this box block every gap but one. Tap that gap, then 8.', scene: eight, done: (g) => g.values[HOME] === 8 },
+      { say: 'Here’s a handy trick. Think of a number and see where it can go. The 8s around this box block every gap but one. Tap that gap, then 8.', scene: eight, done: (g) => g.values[HOME] === 8 },
       { say: 'Sometimes you can’t tell yet. This row needs a 2 and a 4, and the marked gap could be either. Tap Notes to jot them both down.', pick: NOTED, point: 'notes', done: (g, { mode }) => mode === 'notes' },
       { say: 'Now tap 2, then 4. They go in small, as a reminder for later.', pick: NOTED, done: (g) => (g.notes[NOTED] & (bit(2) | bit(4))) === (bit(2) | bit(4)) },
       { say: 'Tap Notes again to turn it off, so your next number goes in full size.', point: 'notes', done: (g, { mode }) => mode !== 'notes' },
