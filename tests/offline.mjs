@@ -28,24 +28,25 @@ try {
   page.on('pageerror', (e) => problems.push(e.stack)); page.on('requestfailed', (q) => problems.push(q.url()));
   page.on('request', (q) => { if (!q.url().startsWith(url) && !/^(data|blob):/.test(q.url())) outside.push(q.url()); });
   await page.goto(url);
+  const pick = async (v) => { await page.locator('#tabs [data-v=home]').tap(); await page.locator('[data-act=play]').tap(); await page.locator(`[data-act=type][data-v=${v}]`).tap(); };
   // An empty pool forces every puzzle to be made now, in the worker.
   let made = 0;
   for (const v of ['classic', 'diagonal', 'hyper', 'killer', 'thermo', 'arrow', 'six']) for (const { id: d } of levelsFor(v)) {
     made++;
-    await page.locator(`[data-act=variant][data-v=${v}]`).tap();
+    await pick(v);
     await page.evaluate(() => localStorage.removeItem('9x9:pool'));
     await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=leave]').tap();
   }
   assert.equal(made, 40);
   console.log(`ok   ${made} new puzzles made`);
-  await page.locator('[data-act=variant][data-v=classic]').tap();
-  const daily = async (d) => { await page.locator('[data-act=daily]').tap(); await page.locator(`[data-act=pickDiff][data-d=${d}]`).tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); };
+  await pick('classic');
+  const daily = async (d) => { await page.locator('#tabs [data-v=daily]').tap(); await page.locator(`[data-act=playDaily][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); };
   for (const { id: d } of levelsFor('classic')) { await daily(d); await page.locator('[data-act=leave]').tap(); }
   await daily('hard'); await page.locator('[data-act=hint]').tap(); await page.locator('#hintbox').waitFor(); await page.locator('[data-act=hintClose]').tap(); await page.locator('[data-act=leave]').tap();
   console.log('ok   daily and hints');
   await page.locator('#tabs [data-v=learn]').tap(); await page.locator('[data-act=watch][data-k=xWing]').tap(); await page.locator('.player').waitFor(); await page.locator('[data-act=practise]').tap(); await page.locator('.tools').waitFor(); await page.locator('[data-act=leave]').tap();
   console.log('ok   worked examples and practice');
-  await page.locator('#tabs [data-v=home]').tap(); const [f] = await Promise.all([page.waitForEvent('filechooser'), page.locator('[data-act=scan]').tap()]); await f.setFiles(`${root}icons/icon-512.png`); await page.locator('#sheet h2', { hasText: 'Couldn’t read' }).waitFor(); await page.locator('#sheet [data-act=create]').tap(); await page.locator('#board').waitFor();
+  await page.locator('#tabs [data-v=home]').tap(); await page.locator('[data-act=play]').tap(); const [f] = await Promise.all([page.waitForEvent('filechooser'), page.locator('[data-act=scan]').tap()]); await f.setFiles(`${root}icons/icon-512.png`); await page.locator('#sheet h2', { hasText: 'Couldn’t read' }).waitFor(); await page.locator('#sheet [data-act=create]').tap(); await page.locator('#board').waitFor();
   console.log('ok   the photo reader runs');
   assert.ok(await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('16px "Atkinson Next"') && [...document.fonts].some((f) => f.status === 'loaded'); }));
   await page.goto('about:blank'); await page.goto(`${url}#daily`); await page.locator('.boxes').waitFor();

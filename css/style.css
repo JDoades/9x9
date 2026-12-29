@@ -37,6 +37,17 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .num, dd, td, .time { font-variant-numeric: tabular-nums; }
 .grow { flex: 1; min-width: 0; }
 
+/* ---- the way in */
+.home { display: flex; flex-direction: column; min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 6.25rem); } .home .middle { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.1rem; padding-bottom: 1rem; }
+.home .middle > .art { width: min(11rem, 26dvh); height: auto; margin-bottom: .8rem; } .home .streak { margin: .4rem 0 0; } .home > .text-btn { align-self: center; }
+.btn.play { width: 100%; min-height: 5.2rem; border-radius: 1.3rem; font-size: 1.7rem; display: flex; align-items: center; justify-content: center; gap: .7rem; } .btn.play .ic { width: 1.9rem; height: 1.9rem; } .btn.big { width: 100%; min-height: 3.8rem; font-size: 1.15rem; }
+.page-head.step { justify-content: flex-start; gap: .2rem; } .page-head.step .icon-btn { margin: 0 0 0 -.7rem; } .page-head.step h1 { font-size: 1.7rem; }
+.types { display: grid; gap: .6rem; } .types .row.card { padding: .8rem; gap: 1rem; } .types strong, .chosen strong { font-size: 1.15rem; } .types .art, .chosen .art { width: 4.4rem; height: 4.4rem; flex: none; }
+.chosen { display: flex; align-items: center; gap: 1rem; margin-bottom: .8rem; } .chosen .grow > * { display: block; line-height: 1.35; } .chosen .grow > span { color: var(--soft); } .levels .row { min-height: 4.2rem; } .levels strong { font-size: 1.15rem; }
+.art { display: block; overflow: visible; } .art text { fill: var(--ink); font-family: 'Atkinson Next', system-ui, sans-serif; font-weight: 600; text-anchor: middle; dominant-baseline: central; } .art .sum { font-size: 9px; text-anchor: start; dominant-baseline: auto; fill: var(--pen); font-weight: 750; }
+.art .paper { fill: var(--board); } .art .edge { fill: none; stroke: var(--rule); stroke-width: 3; } .art .thin { stroke: var(--line); stroke-width: 1; } .art .thick { stroke: var(--rule); stroke-width: 1.6; opacity: .7; } .art .tint { fill: color-mix(in oklab, var(--pen) 45%, var(--board)); }
+.art .cage { fill: none; stroke: var(--pen); stroke-width: 1.8; stroke-dasharray: 4 3; } .art .line { fill: color-mix(in oklab, var(--pen) 35%, var(--board)); } .art .line path { fill: none; stroke: color-mix(in oklab, var(--pen) 35%, var(--board)); stroke-linejoin: round; stroke-linecap: round; } .art .shaft { fill: none; stroke: var(--pen); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; opacity: .6; }
+
 /* ---- pages */
 #app { max-width: 34rem; margin: 0 auto; padding: calc(env(safe-area-inset-top) + .75rem) max(1rem, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 5.5rem) max(1rem, env(safe-area-inset-left)); }
 .page-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
@@ -63,7 +74,8 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .hintline { color: var(--soft); font-size: .9rem; margin: .6rem 0 .8rem; }
 .text-btn { color: var(--pen); font-weight: 600; min-height: 2.75rem; padding: 0 .35rem; }
 
-.continue { width: 100%; display: flex; align-items: center; gap: 1rem; padding: .9rem; border-radius: 1rem; background: var(--pen); color: var(--on-pen); }
+.continue { width: 100%; display: flex; align-items: center; gap: 1rem; padding: .9rem; border-radius: 1.3rem; background: var(--raise); }
+.continue .mini { color: var(--pen); } .continue .grow > span { color: var(--soft); }
 .continue .grow > * { display: block; line-height: 1.35; } .continue strong { font-size: 1.3rem; }
 .mini { width: 4.6rem; height: 4.6rem; flex: none; }
 .mini .gv { fill: currentColor; } .mini .us { fill: currentColor; opacity: .5; } .mini path { stroke: currentColor; opacity: .4; stroke-width: .8; }
@@ -76,12 +88,9 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .row .end { display: flex; align-items: center; gap: .3rem; font-weight: 600; white-space: nowrap; }
 .card { background: var(--raise); border-radius: 1rem; padding: .7rem .9rem; } .card > .ic, .card .end { color: var(--pen); } .page-head + .card { margin-bottom: 1rem; }
 .daily { margin-top: 1rem; } .text-btn + .daily { margin-top: .5rem; } .daily > .ic:last-child { width: 1.2rem; height: 1.2rem; margin-left: -.3rem; } .gap { height: .8rem; } .section.first { margin-top: 0; }
-.flame { display: inline-flex; align-items: center; gap: .15rem; color: var(--pen); font-weight: 650; margin-left: .35rem; white-space: nowrap; } .flame .ic { width: 1.05rem; height: 1.05rem; }
 .boxes { display: flex; flex-wrap: wrap; gap: .5rem; } .boxes button { flex: 1 1 22%; min-width: 0; min-height: 5.6rem; display: grid; justify-items: center; align-content: center; gap: .3rem; padding: .5rem .1rem; border-radius: .9rem; background: var(--raise); text-align: center; line-height: 1.15; } .boxes.by3 button { flex-basis: 30%; }
 .boxes .dots { width: 1.35rem; } .boxes .ic { width: 1.35rem; height: 1.35rem; } .boxes strong { font-size: clamp(.74rem, 3.5vw, .9rem); font-weight: 650; } .boxes span:last-child { font-size: .82rem; color: var(--pen); font-weight: 600; }
 .boxes .open { background: var(--wash-2); } .boxes .late { background: var(--wash); } .boxes .late span:last-child { color: var(--ink); } .boxes .done { background: var(--pen); color: var(--on-pen); } .boxes .done span:last-child { color: inherit; }
-.boxes.choose button { box-shadow: inset 0 0 0 1px var(--line); background: var(--raise); color: var(--ink); min-height: 5.2rem; } .choose .ic { color: var(--pen); } .choose span:last-child:empty { display: none; } .boxes.choose .done span:last-child { color: var(--pen); }
-.boxes.choose [aria-pressed=true] { box-shadow: inset 0 0 0 2.5px var(--pen); background: var(--wash-2); }
 .btn.go { display: flex; align-items: center; justify-content: center; gap: .4rem; width: 100%; min-height: 3.6rem; margin-top: 1rem; font-size: 1.15rem; }
 .duo { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6rem; } .duo .btn { display: flex; align-items: center; justify-content: center; gap: .5rem; }
 .dots { display: grid; grid-template-columns: repeat(3, 1fr); gap: .19rem; width: 1.5rem; flex: none; }

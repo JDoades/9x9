@@ -9,35 +9,31 @@ import { LINE_TECHNIQUES, lineTopology, makeLines, pruneLine, squeezeLine } from
 export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName, list };
 
 export const LEVELS = [
-  { id: 'beginner', name: 'Beginner', level: 1, clues: 45, blurb: 'Lots filled in. A gentle warm-up.' },
-  { id: 'easy', name: 'Easy', level: 1, clues: 36, blurb: 'Singles all the way.' },
-  { id: 'medium', name: 'Medium', level: 2, clues: 28, blurb: 'Needs pairs and pointing.' },
-  { id: 'hard', name: 'Hard', level: 3, clues: 25, blurb: 'Triples and hidden pairs.' },
-  { id: 'expert', name: 'Expert', level: 4, clues: 22, blurb: 'Fish, wings and rectangles.' },
-  { id: 'evil', name: 'Evil', level: 5, clues: 20, blurb: 'Long chains of logic.' },
-  { id: 'nightmare', name: 'Nightmare', level: 6, clues: 20, blurb: 'Beyond every named trick.' },
+  { id: 'beginner', name: 'Beginner', level: 1, clues: 45, blurb: 'Mostly filled in already.' },
+  { id: 'easy', name: 'Easy', level: 1, clues: 36, blurb: 'Nice and gentle.' },
+  { id: 'medium', name: 'Medium', level: 2, clues: 28, blurb: 'Takes a bit more thought.' },
+  { id: 'hard', name: 'Hard', level: 3, clues: 25, blurb: 'You’ll want to make notes.' },
+  { id: 'expert', name: 'Expert', level: 4, clues: 22, blurb: 'For people who play a lot.' },
+  { id: 'evil', name: 'Evil', level: 5, clues: 20, blurb: 'Takes real patience.' },
+  { id: 'nightmare', name: 'Nightmare', level: 6, clues: 20, blurb: 'As hard as sudoku gets.' },
 ];
 export const levelById = (id) => LEVELS.find((l) => l.id === id);
 
 /** Which difficulties a type of sudoku comes in. */
 export const levelsFor = (variant) => LEVELS.filter((l) => VARIANTS.find((v) => v.id === variant)?.levels?.includes(l.id) ?? true);
 
-const LINE_BLURBS = ['Plenty of numbers to start you off.', 'Fewer numbers, and more help from the lines.', 'Work out what fits along each line.', 'Lines, pairs and triples together.', 'Lines that get in each other’s way.'];
 export const VARIANTS = [
-  { id: 'classic', name: 'Classic', blurb: 'Rows, columns and boxes.' },
-  { id: 'diagonal', name: 'Diagonal', blurb: 'Both long diagonals hold 1 to 9 too.' },
-  { id: 'hyper', name: 'Hyper', blurb: 'Four extra shaded boxes hold 1 to 9 too.' },
-  { id: 'killer', name: 'Killer', levels: ['beginner', 'easy', 'medium', 'hard', 'expert', 'nightmare'], blurb: 'Dotted cages add up to their total, with no repeats inside.',
-    blurbs: ['Plenty of numbers to start you off.', 'Small cages and a few numbers.', 'Needs cage totals and the rule of 45.', 'Wider sums, pairs and triples.', 'Innies, outies and big cages.', '', 'Beyond every named trick.'] },
-  { id: 'thermo', name: 'Thermo', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'Numbers climb along each thermometer, starting from the bulb.',
-    blurbs: LINE_BLURBS },
-  { id: 'arrow', name: 'Arrow', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'The numbers along each arrow add up to the one in its circle.',
-    blurbs: LINE_BLURBS },
-  { id: 'six', name: '6×6', blurb: '1 to 6 in boxes of six. Good for a spare minute.', levels: ['beginner', 'easy', 'medium'],
+  { id: 'classic', name: 'Classic', blurb: 'The one you’ll know. Every row, column and box needs 1 to 9.' },
+  { id: 'diagonal', name: 'Diagonal', blurb: 'The two lines from corner to corner need 1 to 9 as well.' },
+  { id: 'hyper', name: 'Hyper', blurb: 'Four extra boxes need 1 to 9 as well.' },
+  { id: 'killer', name: 'Killer', levels: ['beginner', 'easy', 'medium', 'hard', 'expert', 'nightmare'], blurb: 'The numbers in each dotted shape add up to its little number.' },
+  { id: 'thermo', name: 'Thermo', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'Numbers get bigger along each thermometer, from the round end.' },
+  { id: 'arrow', name: 'Arrow', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'Numbers along each arrow add up to the one in its circle.' },
+  { id: 'six', name: '6×6', blurb: 'Smaller and quicker, with just 1 to 6.', levels: ['beginner', 'easy', 'medium'],
     clues: { beginner: 20, easy: 15, medium: 8 } },
   // The same rules as another type, but not played with numbers. See symbols.js.
-  { id: 'letters', name: 'Letters', rules: 'classic', blurb: 'Classic rules, with A to I instead of numbers.' },
-  { id: 'emoji', name: 'Emoji', rules: 'classic', blurb: 'Classic rules, with nine emoji instead of numbers.' },
+  { id: 'letters', name: 'Letters', rules: 'classic', blurb: 'The same as Classic, with A to I instead of numbers.' },
+  { id: 'emoji', name: 'Emoji', rules: 'classic', blurb: 'The same as Classic, with pictures instead of numbers.' },
 ];
 
 // ---------------------------------------------------------------- topology
