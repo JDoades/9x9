@@ -1,9 +1,11 @@
 // The version that's running, shown by tapping 9×9 on the home page. Raise `n`
 // for every release and say what's new in it. `npm test` checks that you did.
 export const RELEASE = {
-  n: 22,
+  n: 23,
   on: '2026-12-29',
   news: [
+    'Played in both the app and your browser? Copy your scores from one and paste them in the other, in Settings.',
+    'On an iPhone, copy a friend’s link and tap Open a copied link to play it in the app.',
     'Pick a square, then its number. A number can’t get stuck on any more and fill every square you touch.',
     'A much simpler home page. Tap Play now, choose a game, then choose how hard.',
     'The weekly boss waits on the home page until you beat it, and it’s always on the Daily page.',

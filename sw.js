@@ -1,7 +1,7 @@
 // VERSION is stamped by scripts/stamp.mjs from the contents of every cached file.
-const VERSION = '0bd60d594329';
+const VERSION = 'ee380d4418e6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'fonts/atkinson-next.woff2',
-  'js/app.js', 'js/art.js', 'js/engine.js', 'js/explain.js', 'js/bits.js', 'js/cages.js', 'js/lines.js', 'js/store.js', 'js/content.js', 'js/version.js', 'js/review.js', 'js/rewards.js', 'js/boss.js', 'js/symbols.js', 'js/worker.js',
+  'js/app.js', 'js/art.js', 'js/merge.js', 'js/engine.js', 'js/explain.js', 'js/bits.js', 'js/cages.js', 'js/lines.js', 'js/store.js', 'js/content.js', 'js/version.js', 'js/review.js', 'js/rewards.js', 'js/boss.js', 'js/symbols.js', 'js/worker.js',
   'js/coach.js', 'js/effects.js', 'js/tour.js', 'js/examples.js', 'js/scan.js', 'js/digits.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png'];
 const CACHE = `9x9-${VERSION}`;

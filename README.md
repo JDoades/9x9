@@ -14,6 +14,7 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 - A ghost of your best game to race, or of a friend's when they challenge you.
 - Your year in sudoku, as a picture to share.
 - Links that challenge a friend to beat your time, and emoji results for the dailies.
+- Scores that copy and paste between the installed app and the browser, which iPhones keep apart. Links do too.
 - Puzzles from paper, typed in or read from a photo.
 
 ## Run it
@@ -41,6 +42,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | `js/scan.js` | Finds a grid in a photo and reads it |
 | `js/digits.js` | The digit reader's weights |
 | `js/app.js` | Screens, input, game state |
+| `js/merge.js` | Adds scores copied from another copy of the app to this one's |
 | `js/store.js` | Saving, backups, puzzle pool, web worker |
 | `js/content.js` | Icons, technique descriptions, badges |
 | `js/rewards.js` | Streaks, savers, trophies, hat-tricks, unlocks and ghosts, all worked out from saved results |

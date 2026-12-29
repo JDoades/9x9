@@ -7,6 +7,7 @@ import { explain, explainWrong } from './explain.js';
 import { asked, found, weakest, boardAt, stuckMoments } from './coach.js';
 import * as fx from './effects.js';
 import { art } from './art.js';
+import { merge, packScores, unpackScores } from './merge.js';
 import { LESSONS, reason, shapeOf } from './tour.js';
 import EXAMPLES from './examples.js';
 import { ICONS, TIPS, NO_PRACTICE, BADGES } from './content.js';
@@ -262,7 +263,7 @@ function viewHome() {
   <button class="btn primary play" data-act="play">${icon('play')}Play now</button>
   ${fresh ? `<button class="btn big" data-act="tour">Never played? Learn how</button>` : ''}
   ${st ? `<p class="streak">${icon('flame')}${plural(st, 'day')} in a row</p>` : ''}${isNew() || bosses[bossDay()] || (cur && cur === openBoss(bossDay())) ? '' : bossCard()}${reviewCard()}</div>
-  ${standalone() ? '' : '<button class="text-btn" data-act="install">Install 9×9 on this device</button>'}</div>`;
+  ${standalone() ? `${isNew() ? '<button class="text-btn" data-act="bring">Bring my scores from the browser</button>' : ''}<button class="text-btn" data-act="openCopied">Open a copied link</button>` : '<button class="text-btn" data-act="install">Install 9×9 on this device</button>'}</div>`;
 }
 const stepHead = (t, back) => `<header class="page-head step"><button class="icon-btn" data-act="go" data-v="${back}" aria-label="Back">${icon('back')}</button><h1>${t}</h1></header>`;
 const EASY_TYPES = ['classic', 'six', 'letters', 'emoji'];
@@ -1502,6 +1503,53 @@ function readHash() {
   const h = location.hash.slice(1);
   if (!h) return;
   try { history.replaceState(null, '', baseURL()); } catch {}
+  // On an iPhone links always open in the browser, where a score wouldn't reach the app.
+  if (isIOS && !standalone() && /^(p|daily|boss)(=|$)/.test(h) && h !== 'daily') return whichWay(h);
+  openLink(h);
+}
+/** Someone's link has opened in the browser. Play it here, or take it to the app? */
+function whichWay(h) {
+  const btn = (act, text, main) => `<button class="btn ${main ? 'primary' : ''}" id="${act}">${text}</button>`, app = prefs.links === 'app';
+  const both = [btn('play-here', 'Play here', !app), btn('to-app', 'Copy for the app', app)];
+  openSheet(`<h2>Where do you want to play?</h2><p>If you have the 9×9 app, play it there so your score counts. The app and the browser keep separate scores.</p><div class="stack">${(app ? both.reverse() : both).join('')}</div>`);
+  $('#play-here').onclick = () => { prefs.links = 'here'; savePrefs(); closeSheet(); openLink(h); };
+  $('#to-app').onclick = async () => {
+    if (!await copy(`${baseURL()}#${h}`)) return;
+    prefs.links = 'app'; savePrefs();
+    openSheet('<h2>Link copied</h2><ol class="tips"><li>Open <strong>9×9</strong> from your home screen.</li><li>Tap <strong>Open a copied link</strong>, at the bottom.</li><li>If your phone asks, tap <strong>Paste</strong>.</li></ol><div class="stack"><button class="btn primary" data-act="closeSheet">Got it</button></div>');
+  };
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { toast('Your browser won’t let us copy that.'); return false; }
+}
+/** Opens whatever was copied, a link or scores, whichever button was tapped. */
+async function pasteIn(missing) {
+  let text;
+  try { text = await navigator.clipboard.readText(); } catch { return toast('Your phone didn’t let us see what you copied. Try again, and tap Paste if it asks.', null, 6000); }
+  const all = unpackScores(text);
+  if (all) return addScores(all);
+  const link = (text.match(/https?:\/\/\S+/g) || []).find((x) => x.startsWith(`${baseURL()}#`));
+  if (!link) return toast(missing, null, 6000);
+  closeSheet(); openLink(link.slice(link.indexOf('#') + 1).replace(/[).,]+$/, ''));
+}
+function addScores(theirs) {
+  if (view === 'game') saveGame();
+  const fresh = isNew() && !games.length, { data, added } = merge({ records, daily, badges, bosses, ghosts, coach, replays, games, prefs }, theirs);
+  ({ records, daily, badges, bosses, ghosts, coach, replays, prefs } = data);
+  // The game on screen stays the one that's saved.
+  games = g && !g.done && view === 'game' ? [g, ...data.games.filter((x) => x.id !== g.id && !(x.kind === g.kind && g.date && x.date === g.date && x.variant === g.variant && x.diff === g.diff))] : data.games;
+  if (fresh && theirs.settings) { // nothing's been set up here yet, so take their settings too
+    for (const [k, v] of Object.entries(theirs.settings)) if (Object.hasOwn(DEFAULTS, k) && typeof v === typeof DEFAULTS[k] && /^\w*$/.test(v)) S[k] = v;
+    saveSettings(); applyTheme();
+  }
+  let ok = true;
+  for (const [k, v] of Object.entries({ records, daily, badges, bosses, ghosts, coach, replays, games, prefs })) ok = save(k, v) && ok;
+  standing = standingNow();
+  closeSheet(); render(); topUp();
+  const got = [added.results ? plural(added.results, 'result') : '', added.games ? plural(added.games, 'unfinished game') : ''].filter(Boolean).join(' and ');
+  toast(!ok ? 'There isn’t enough room on this device to keep all of that.' : got ? `Added ${got}. Everything already here is still here.` : 'All of those scores are already here.', null, 6000);
+}
+function openLink(h) {
   if (h === 'daily') return go('daily');
   if (h === 'boss') return playBoss();
   if (h === 'continue') return games[0] && actions.resume({ id: games[0].id });
@@ -1552,7 +1600,7 @@ function installSheet() {
   const steps = installSteps(), saved = records.length || games.length;
   openSheet(sheetHead('Install 9×9') + `<p>Put it on your ${/Mobi|Android/.test(ua) || isIOS ? 'home screen' : 'computer'} and it opens full screen, like any other app, and works with no signal.</p>
     ${steps ? `<ol class="tips">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>` : ''}
-    ${isIOS ? `<p class="hintline">Open it once while you’re online so it can save itself for offline play.${saved ? ' The installed app starts fresh, so save a backup in Settings first if you want to bring your games across.' : ''}</p>` : ''}
+    ${isIOS ? `<p class="hintline">Open it once while you’re online so it can save itself for offline play.${saved ? ' The installed app starts fresh. To bring your scores, copy them here, then tap Bring my scores in the app.' : ''}</p>${saved ? '<button class="btn wide" data-act="copyScores">Copy my scores</button>' : ''}` : ''}
     <div class="stack">${steps ? '' : '<button class="btn primary" data-act="install">Install</button>'}<button class="btn" data-act="closeSheet">${steps ? 'Got it' : 'Not now'}</button></div>`, () => { delete sheet.dataset.kind; });
   sheet.dataset.kind = 'install';
 }
@@ -1612,6 +1660,8 @@ function settings() {
   <div class="set col"><span>Confetti</span><div class="seg many" role="group" aria-label="Confetti">${['paper', 'hearts', 'stars', 'snow', 'ghosts'].map((c) => owned('confetti', c) ? `<button data-act="pick" data-k="confetti" data-v="${c}" aria-pressed="${S.confetti === c}">${upper(c)}</button>` : lockedBtn(`confetti:${c}`, upper(c))).join('')}</div></div>${sw('motion', 'Animations')}
   <h3>Playing</h3>${sw('timer', 'Show the timer')}${sw('ghost', 'Race your best game', 'A ghost shows how far you’d got by now. Needs the timer.')}${sw('awake', 'Keep the screen on')}${navigator.vibrate ? sw('haptics', 'Vibrate') : ''}${sw('sounds', 'Sounds')}
   <h3>App and data</h3><div class="stack">${standalone() ? '' : '<button class="btn" data-act="install">Install the app</button>'}
+  <div class="duo"><button class="btn" data-act="copyScores">Copy my scores</button><button class="btn" data-act="pasteScores">Paste my scores</button></div>
+  <p class="hintline">The app and your browser keep separate scores. Copy them in one and paste them in the other. They’re added together, and nothing is wiped.</p>
   <button class="btn" data-act="backup">Save a backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn danger" data-act="reset">Erase everything</button></div>
   <p class="hintline" id="offline">${offlineReady ? 'Ready to play offline.' : 'Not saved for offline play yet. Stay connected for a moment.'}</p>
   <p class="hintline">Games, stats and scanned photos stay on this device. Nothing is sent anywhere.</p>`, () => { delete sheet.dataset.kind; render(); });
@@ -1714,6 +1764,10 @@ const actions = {
     closeSheet();
     try { await e.prompt(); } catch { installSheet(); }
   },
+  openCopied: () => pasteIn('Copy a 9×9 link first, then tap this again.'),
+  pasteScores: () => pasteIn('No scores copied yet. In your browser, open 9×9, then Settings, and tap Copy my scores.'),
+  copyScores: async () => { if (view === 'game') saveGame(); const all = exportAll(); Object.assign(all.data, { daily, settings: S }); if (await copy(packScores(all))) toast(standalone() ? 'Scores copied. Now tap Paste my scores in the other 9×9.' : 'Scores copied. Now open the app and tap Paste my scores, in Settings.', null, 6000); },
+  bring: () => openSheet(sheetHead('Bring your scores') + '<p>The app and your browser keep separate scores. If you’ve played in the browser, bring them across.</p><ol class="tips"><li>Open <strong>9×9</strong> in your browser.</li><li>Go to <strong>Settings</strong> and tap <strong>Copy my scores</strong>, near the bottom.</li><li>Come back here and tap the button.</li></ol><div class="stack"><button class="btn primary" data-act="pasteScores">Paste my scores</button></div>'),
   backup: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(exportAll())], { type: 'application/json' })); a.download = `9x9-backup-${dayKey()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   restore: () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json,application/json'; f.onchange = async () => { let ok = false; try { ok = importAll(JSON.parse(await f.files[0].text())); } catch {} if (ok) location.reload(); else toast('That isn’t a 9×9 backup.'); }; f.click(); },
   reset: () => confirmSheet('Erase everything?', 'Your games, stats, streaks and settings will be gone for good.', 'Erase', () => { g = null; view = 'home'; wipe(); location.reload(); }),
