@@ -5,6 +5,7 @@
 import { ALL, POP, bit, popcount, digitsOf, lowDigit, rowOf, colOf, cellName, list } from './bits.js';
 import { sym } from './symbols.js';
 import { CAGE_TECHNIQUES, makeCages, pruneCage } from './cages.js';
+import { LINE_TECHNIQUES, lineTopology, makeLines, pruneLine, squeezeLine } from './lines.js';
 export { ALL, bit, popcount, digitsOf, rowOf, colOf, cellName, list };
 
 export const LEVELS = [
@@ -21,12 +22,17 @@ export const levelById = (id) => LEVELS.find((l) => l.id === id);
 /** Which difficulties a type of sudoku comes in. */
 export const levelsFor = (variant) => LEVELS.filter((l) => VARIANTS.find((v) => v.id === variant)?.levels?.includes(l.id) ?? true);
 
+const LINE_BLURBS = ['Plenty of numbers to start you off.', 'Fewer numbers, and more help from the lines.', 'Work out what fits along each line.', 'Lines, pairs and triples together.', 'Lines that get in each other’s way.'];
 export const VARIANTS = [
   { id: 'classic', name: 'Classic', blurb: 'Rows, columns and boxes.' },
   { id: 'diagonal', name: 'Diagonal', blurb: 'Both long diagonals hold 1 to 9 too.' },
   { id: 'hyper', name: 'Hyper', blurb: 'Four extra shaded boxes hold 1 to 9 too.' },
   { id: 'killer', name: 'Killer', levels: ['beginner', 'easy', 'medium', 'hard', 'expert', 'nightmare'], blurb: 'Dotted cages add up to their total, with no repeats inside.',
     blurbs: ['Plenty of numbers to start you off.', 'Small cages and a few numbers.', 'Needs cage totals and the rule of 45.', 'Wider sums, pairs and triples.', 'Innies, outies and big cages.', '', 'Beyond every named trick.'] },
+  { id: 'thermo', name: 'Thermo', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'Numbers climb along each thermometer, starting from the bulb.',
+    blurbs: LINE_BLURBS },
+  { id: 'arrow', name: 'Arrow', lines: true, levels: ['beginner', 'easy', 'medium', 'hard', 'expert'], blurb: 'The numbers along each arrow add up to the one in its circle.',
+    blurbs: LINE_BLURBS },
   { id: 'six', name: '6×6', blurb: '1 to 6 in boxes of six. Good for a spare minute.', levels: ['beginner', 'easy', 'medium'],
     clues: { beginner: 20, easy: 15, medium: 8 } },
   // The same rules as another type, but not played with numbers. See symbols.js.
@@ -40,7 +46,8 @@ export const VARIANTS = [
 // were given and belong to no row, column or box, so the rest of the engine can
 // treat every type of puzzle alike.
 const topoCache = {};
-export function topology(variant = 'classic', cages = null) {
+export function topology(variant = 'classic', cages = null, lines = null) {
+  if (lines) return lineTopology(topology('classic'), lines);
   if (cages) return cageTopology(cages);
   if (topoCache[variant]) return topoCache[variant];
   const { rules } = VARIANTS.find((v) => v.id === variant) || {};
@@ -186,6 +193,38 @@ export function solve(grid, topo, limit = 2, rng = null) {
   return { count, solution };
 }
 
+/**
+ * The same for a grid with lines on it, where every guess is followed through as
+ * far as it goes. `gaveUp` is set if it took more than `budget` guesses.
+ */
+export function solveLines(grid, topo, limit = 2, budget = 3000) {
+  let count = 0, solution = null;
+  /** Fills in all that's forced. False if something can't be filled. */
+  const settle = (st) => {
+    for (;;) {
+      if (!topo.lines.every((l) => squeezeLine(l, st, topo))) return false;
+      const { bad, move } = pulse(st, topo);
+      if (bad) return false;
+      if (!move) return true;
+      place(st, topo, ...move);
+    }
+  };
+  const rec = (st) => {
+    if (--budget < 0 || !settle(st)) return;
+    let best = -1;
+    for (const i of topo.cells) if (!st.vals[i] && (best < 0 || POP[st.cand[i]] < POP[st.cand[best]])) best = i;
+    if (best < 0) { if (!count++) solution = Array.from(st.vals); return; }
+    for (const d of digitsOf(st.cand[best])) {
+      const next = { vals: st.vals.slice(), cand: st.cand.slice() };
+      place(next, topo, best, d);
+      rec(next);
+      if (count >= limit || budget < 0) return;
+    }
+  };
+  if (topo.cells.every((i) => !grid[i] || topo.peers[i].every((p) => grid[p] !== grid[i]))) rec(makeState(grid, topo));
+  return { count, solution, gaveUp: budget < 0 };
+}
+
 // ---------------------------------------------------------- logical solver
 
 export function candidates(vals, topo) {
@@ -197,6 +236,7 @@ export function candidates(vals, topo) {
     cand[i] = m;
   }
   if (topo.cages) for (const c of topo.cages) pruneCage(c, vals, cand);
+  if (topo.lines) for (const l of topo.lines) pruneLine(l, vals, cand, topo);
   return cand;
 }
 
@@ -212,6 +252,7 @@ function place(st, topo, i, d) {
   const nb = ~bit(d);
   for (const p of topo.peers[i]) st.cand[p] &= nb;
   if (topo.cages) pruneCage(topo.cageOf[i], st.vals, st.cand);
+  if (topo.lines && topo.lineOf[i]) pruneLine(topo.lineOf[i], st.vals, st.cand, topo);
 }
 
 export function applyStep(st, topo, step) {
@@ -666,18 +707,22 @@ export const TECHNIQUES = [
   { key: 'hiddenSingleBox', name: 'Hidden single', level: 1, find: hiddenSingle('box') },
   { key: 'hiddenSingle', name: 'Hidden single', level: 1, find: hiddenSingle('line') },
   CAGE_TECHNIQUES.last,
+  ...LINE_TECHNIQUES.last,
   { key: 'nakedSingle', name: 'Naked single', level: 1, find: nakedSingle },
   ...CAGE_TECHNIQUES.pairs,
+  ...LINE_TECHNIQUES.pairs,
   { key: 'pointing', name: 'Pointing', level: 2, find: locked(true) },
   { key: 'claiming', name: 'Claiming', level: 2, find: locked(false) },
   { key: 'nakedPair', name: 'Naked pair', level: 2, find: nakedSubset(2) },
   ...CAGE_TECHNIQUES.wide,
+  ...LINE_TECHNIQUES.wide,
   { key: 'hiddenPair', name: 'Hidden pair', level: 3, find: hiddenSubset(2) },
   { key: 'nakedTriple', name: 'Naked triple', level: 3, find: nakedSubset(3) },
   { key: 'hiddenTriple', name: 'Hidden triple', level: 3, find: hiddenSubset(3) },
   { key: 'nakedQuad', name: 'Naked quad', level: 3, find: nakedSubset(4) },
   { key: 'hiddenQuad', name: 'Hidden quad', level: 3, find: hiddenSubset(4) },
   CAGE_TECHNIQUES.far,
+  ...LINE_TECHNIQUES.far,
   { key: 'xWing', name: 'X-wing', level: 4, find: fish(2) },
   { key: 'turbot', name: 'Skyscraper and kite', level: 4, find: turbot },
   { key: 'xyWing', name: 'XY-wing', level: 4, find: xyWing },
@@ -746,6 +791,7 @@ function dig(solution, topo, minClues, rng) {
 /** Deterministic for a given seed, so a daily puzzle is the same everywhere. */
 export function generate({ variant = 'classic', diff = 'easy', seed = `${Date.now()}${Math.random()}`, attempts = 3000 }) {
   if (variant === 'killer') return generateKiller({ diff, seed });
+  if (LINED[variant]) return generateLines({ variant, diff, seed });
   const topo = topology(variant), rng = makeRng(seed), want = levelById(diff), clues = VARIANTS.find((v) => v.id === variant).clues?.[diff] ?? want.clues;
   let fallback = null;
   for (let n = 1; n <= attempts; n++) {
@@ -793,12 +839,62 @@ export function generateKiller({ diff = 'easy', seed = `${Date.now()}${Math.rand
   return fallback;
 }
 
+// How many lines, how long, the numbers shown at the start, and spares for when
+// the logic runs dry. From Medium up, numbers that turn out not to be needed go.
+const LINED = {
+  thermo: {
+    beginner: { count: 6, sizes: [3, 4, 5], show: 26, spare: 12 }, easy: { count: 8, sizes: [3, 4, 5], show: 16, spare: 12 },
+    medium: { count: 9, sizes: [3, 4, 5], show: 6, spare: 14, trim: true }, hard: { count: 9, sizes: [3, 4, 5, 6], show: 4, spare: 12, trim: true }, expert: { count: 9, sizes: [3, 4, 5, 6], show: 4, spare: 12, trim: true },
+  },
+  arrow: {
+    beginner: { count: 7, sizes: [2, 2, 3], show: 26, spare: 12 }, easy: { count: 9, sizes: [2, 2, 3], show: 16, spare: 12 },
+    medium: { count: 10, sizes: [2, 2, 3], show: 6, spare: 14, trim: true }, hard: { count: 10, sizes: [2, 3, 3], show: 4, spare: 12, trim: true }, expert: { count: 10, sizes: [2, 3, 3], show: 4, spare: 12, trim: true },
+  },
+};
+/** Thermo and Arrow. Grading proves there's one answer, and a plain solve proves the lines are needed. */
+export function generateLines({ variant = 'thermo', diff = 'easy', seed = `${Date.now()}${Math.random()}`, attempts = 2000 }) {
+  const plain = topology('classic'), rng = makeRng(seed), want = levelById(diff), cfg = LINED[variant][diff];
+  let fallback = null;
+  for (let n = 1; n <= attempts; n++) {
+    const { solution } = solve(plain.blank, plain, 1, rng), lines = makeLines(variant, solution, rng, cfg.count, cfg.sizes), topo = topology(variant, null, lines);
+    const given = new Array(81).fill(0), hidden = shuffle([...plain.cells], rng);
+    for (let k = 0; k < cfg.show; k++) { const i = hidden.pop(); given[i] = solution[i]; }
+    const st = makeState(given, topo);
+    let spare = cfg.spare, ok = true;
+    while (st.vals.includes(0)) {
+      const s = nextStep(st, topo, want.level);
+      if (s) { applyStep(st, topo, s); continue; }
+      const i = spare-- > 0 ? hidden.find((c) => !st.vals[c]) : null;
+      if (i == null) { ok = false; break; }
+      given[i] = solution[i];
+      place(st, topo, i, solution[i]);
+    }
+    let g = ok && grade(given, topo, want.level);
+    if (!g) continue;
+    if (cfg.trim) for (const i of shuffle(plain.cells.filter((c) => given[c]), rng)) {
+      given[i] = 0;
+      const less = grade(given, topo, want.level);
+      if (less) g = less; else given[i] = solution[i];
+    }
+    const helped = TECHNIQUES.some((t) => t.line && g.techs[t.key]);
+    if (!helped || solve(given, plain, 2).count < 2) continue;
+    const out = { variant, diff, given: given.join(''), solution: solution.join(''), lines, techs: g.techs, level: g.level, attempts: n };
+    if (g.level === want.level) return out;
+    if (!fallback || g.level > fallback.level) fallback = out;
+  }
+  return fallback;
+}
+
 /** Finds a puzzle that needs one technique and winds it forward to that moment. */
 export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, attempts = 1500 }) {
-  const rng = makeRng(seed), want = TECHNIQUES.find((t) => t.key === key), diff = want.killer && want.level === 1 ? 'medium' : LEVELS.find((l) => l.level === want.level).id, cap = levelById(diff).level;
+  const rng = makeRng(seed), want = TECHNIQUES.find((t) => t.key === key), diff = want.line && want.level === 1 ? 'easy' : want.killer && want.level === 1 ? 'medium' : LEVELS.find((l) => l.level === want.level).id, cap = levelById(diff).level;
   for (let n = 1; n <= attempts; n++) {
-    let topo = topology('classic'), given, solution, cages;
-    if (want.killer) {
+    let topo = topology('classic'), given, solution, cages, lines;
+    if (want.line) {
+      const p = generateLines({ variant: want.line, diff, seed: rng() });
+      lines = p.lines; topo = topology(want.line, null, lines);
+      given = [...p.given].map(Number); solution = [...p.solution].map(Number);
+    } else if (want.killer) {
       const p = generateKiller({ diff, seed: rng() });
       cages = p.cages; topo = topology('killer', cages);
       given = [...p.given].map(Number); solution = [...p.solution].map(Number);
@@ -811,7 +907,7 @@ export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, 
       const s = nextStep(st, topo, cap);
       if (!s) break;
       if (s.key === key) {
-        return { variant: topo.variant, diff, given: given.join(''), solution: solution.join(''), cages,
+        return { variant: topo.variant, diff, given: given.join(''), solution: solution.join(''), cages, lines,
           values: Array.from(st.vals), removed: Array.from(removed), practice: key };
       }
       applyStep(st, topo, s);
@@ -822,12 +918,19 @@ export function generatePractice({ key, seed = `${Date.now()}${Math.random()}`, 
 }
 
 /** Checks a puzzle someone typed in or was sent. */
-export function inspect(grid, variant = 'classic', cages = null) {
-  const topo = topology(variant, cages);
+export function inspect(grid, variant = 'classic', cages = null, lines = null) {
+  const topo = topology(variant, cages, lines);
   const name = (level, clues) => (level === 1 ? (clues >= 42 ? 'beginner' : 'easy') : LEVELS.find((l) => l.level === level).id);
   if (cages) {
     const g = grade(grid, topo);
     return g ? { ok: true, solution: g.solution, diff: name(g.level, 0), level: g.level } : { ok: false, why: 'none' };
+  }
+  if (lines) {
+    // A link can say anything, so there's a limit to how long this looks.
+    const { count, solution, gaveUp } = solveLines(grid, topo);
+    if (count !== 1 || gaveUp) return { ok: false, why: count > 1 ? 'many' : 'none' };
+    const g = grade(grid, topo), level = g ? g.level : 6;
+    return { ok: true, solution, diff: name(level, topo.cells.filter((c) => grid[c]).length + 16), level };
   }
   const clues = topo.cells.filter((c) => grid[c]).length;
   if (clues < (topo.n === 6 ? 6 : 12)) return { ok: false, why: 'few' };

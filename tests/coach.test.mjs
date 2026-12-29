@@ -5,6 +5,7 @@ import { asked, found, weakest, boardAt, stuckMoments } from '../js/coach.js';
 import { LESSONS } from '../js/tour.js';
 import EXAMPLES from '../js/examples.js';
 import { unpackCages } from '../js/cages.js';
+import { unpackLines } from '../js/lines.js';
 import * as E from '../js/engine.js';
 import { explain, explainWrong } from '../js/explain.js';
 import { PACKS, sym, useSymbols, words } from '../js/symbols.js';
@@ -58,7 +59,7 @@ test('the lessons are sound', () => {
 
 test('every technique has an example that shows it', () => {
   for (const tech of E.TECHNIQUES) {
-    const x = EXAMPLES[tech.key], topo = E.topology('classic', x.cages && unpackCages(x.cages)), removed = new Array(81).fill(0);
+    const x = EXAMPLES[tech.key], topo = E.topology('classic', x.cages && unpackCages(x.cages), x.lines && unpackLines(x.lines, x.variant)), removed = new Array(81).fill(0);
     x.elim.forEach(([i, m]) => (removed[i] = m));
     const step = E.stepFor(E.makeState([...x.values].map(Number), topo, removed), topo, tech);
     assert.ok(step, tech.key);
@@ -77,7 +78,7 @@ test('with letters or emoji, no hint gives a number away', () => {
       const check = (s, what) => assert.ok(!/\d|number|undefined/i.test(strip(words(s))), `${what}: ${words(s)}`);
       for (const tech of E.TECHNIQUES) {
         const x = EXAMPLES[tech.key], removed = new Array(81).fill(0);
-        if (x.cages) continue; // Killer keeps its numbers
+        if (x.cages || x.lines) continue; // Killer, Thermo and Arrow keep their numbers
         const topo = E.topology('classic'), vals = [...x.values].map(Number);
         x.elim.forEach(([i, m]) => (removed[i] = m));
         const st = E.makeState(vals, topo, removed), step = E.stepFor(st, topo, tech);

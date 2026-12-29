@@ -447,7 +447,7 @@ const groups = {
   },
   watch: async ({ page, act, shot, step }) => {
     await step('every technique has a worked example', async () => {
-      await page.locator('#tabs [data-v=learn]').tap(); const keys = await page.locator('.techs [data-act=watch]').evaluateAll((b) => b.map((x) => x.dataset.k)); assert.equal(keys.length, 31);
+      await page.locator('#tabs [data-v=learn]').tap(); const keys = await page.locator('.techs [data-act=watch]').evaluateAll((b) => b.map((x) => x.dataset.k)); assert.equal(keys.length, 40);
       for (const k of keys) { await page.locator(`[data-act=watch][data-k=${k}]`).tap(); let n = 1; while (await act('sceneNext').count()) { await act('sceneNext').tap(); n++; } assert.ok(n > 1, k); if (['uniqueRectangle', 'bug', 'colouring', 'jellyfish'].includes(k)) { await page.waitForTimeout(500); await shot(`w-${k}`); } await act('leave').tap(); } });
   },
   scan: async ({ page, act, at, game, shot, step }) => {
@@ -459,6 +459,50 @@ const groups = {
     const send = async (b64) => { const [f] = await Promise.all([page.waitForEvent('filechooser'), act('scan').tap()]); await f.setFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') }); };
     await step('a photo becomes a puzzle to check, then play', async () => { await send(await photo(0.06)); await page.locator('#toast.on').waitFor(); assert.match(await page.locator('#toast').textContent(), /Read 30 numbers/); await shot('scan'); await act('draftPlay').tap(); assert.equal((await game()).given, P); await act('leave').tap(); });
     await step('sideways works, and no grid gets advice', async () => { await send(await photo(Math.PI / 2 - 0.04)); await page.locator('#toast.on', { hasText: 'Read 30' }).waitFor(); await act('draftPlay').tap(); assert.equal((await game()).given, P); await act('leave').tap(); await send(await photo(0, true)); await page.locator('#sheet h2', { hasText: 'Couldn’t read' }).waitFor(); await page.locator('#sheet [data-act=create]').tap(); assert.equal(await page.locator('#sheet:visible').count(), 0); });
+  },
+  lines: async ({ page, act, at, key, game, start, fill, shot, step }) => {
+    const themes = ['day', 'paper', 'night', 'black'], set = (s) => page.evaluate((x) => { localStorage['9x9:settings'] = JSON.stringify({ ...JSON.parse(localStorage['9x9:settings'] || '{}'), ...x }); }, s);
+    const back = async () => { await page.reload(); await page.locator('.continue').tap(); await page.locator('#board').waitFor(); };
+    await step('nine types wrap tidily, three to a row', async () => {
+      for (const w of [320, 390]) { await page.setViewportSize({ width: w, height: 664 });
+        const rows = await page.locator('[data-act=variant]').evaluateAll((b) => { const out = {}; for (const x of b) { const r = x.getBoundingClientRect(); (out[Math.round(r.top)] ||= []).push(Math.round(r.width)); if (x.scrollWidth > x.clientWidth + 1 || r.right > innerWidth) out.over = [x.textContent]; } return out; });
+        assert.ok(!rows.over, rows.over?.[0]); assert.deepEqual(Object.values(rows).map((r) => r.length), [3, 3, 3]); await shot(`lines-home-${w}`); } });
+    for (const v of ['thermo', 'arrow']) {
+      await page.locator(`[data-act=variant][data-v=${v}]`).tap(); assert.equal(await page.locator('[data-act=newGame]').count(), 5); if (v === 'thermo') await shot('lines-levels');
+      const g = await start('medium', v), sol = [...g.solution].map(Number), free = (l) => l.cells.every((i) => g.given[i] === '0');
+      await step(`${v}: every line is drawn, and the header follows the selected one`, async () => {
+        assert.equal(await page.locator('.under .line').count(), g.lines.length); const l = g.lines.find(free); await at(l.cells[1]).tap(); assert.equal(await page.locator('.line.hot').count(), 1);
+        assert.match(await page.locator('#sub').textContent(), v === 'thermo' ? /^Thermo: \d to \d$/ : /^Circle is/); assert.match(await at(l.cells[0]).getAttribute('aria-label'), v === 'thermo' ? /bulb of a thermometer/ : /circle of an arrow/); });
+      await step(`${v}: possibles keep to the lines`, async () => { const l = g.lines.find(free); await act('poss').tap(); await at(l.cells[0]).tap(); const seen = await at(l.cells[0]).locator('i').allTextContents(), top = v === 'thermo' ? 9 - l.cells.length + 1 : 9; assert.ok(seen.length && seen.every((d) => +d <= top && (v === 'thermo' || +d >= l.cells.length - 1)), seen.join()); assert.ok(seen.includes(String(sol[l.cells[0]]))); await act('poss').tap(); });
+      await step(`${v}: readable in every theme, on a small phone, with notes and colours`, async () => {
+        const l = g.lines.filter(free)[0], m = g.lines.filter((x) => x !== l)[0];
+        await act('leave').tap(); await page.evaluate(([id, cells, more]) => { const all = JSON.parse(localStorage['9x9:games']), x = all.find((y) => y.id === id); cells.forEach((i, k) => { x.notes[i] = 511 >> (k * 2); }); more.forEach((i, k) => { x.colors[i] = k + 1; }); localStorage['9x9:games'] = JSON.stringify(all); }, [g.id, l.cells, m.cells]);
+        for (const theme of themes) { await set({ theme, errors: 'answers' }); await back(); await page.setViewportSize(theme === 'paper' ? { width: 320, height: 568 } : { width: 390, height: 664 }); await at(l.cells[1]).tap(); await page.waitForTimeout(150); await shot(`lines-${v}-${theme}`); }
+        assert.equal(await page.evaluate(() => { const b = document.querySelector('.board').getBoundingClientRect(), u = document.querySelector('.under').getBoundingClientRect(); return Math.round(b.width - u.width); }), 0);
+        await set({ theme: 'day' }); });
+      await step(`${v}: "Repeats" flags a broken line, and Why? explains it`, async () => {
+        await set({ errors: 'rules' }); await back();
+        const see = (a, b) => a % 9 === b % 9 || (a / 9 | 0) === (b / 9 | 0) || ((a % 9 / 3 | 0) === (b % 9 / 3 | 0) && (a / 27 | 0) === (b / 27 | 0));
+        // Right everywhere else on the line, then a number that only the line objects to.
+        let hit; for (const l of g.lines.filter(free)) for (const i of l.cells) for (let d = 1; d <= 9 && !hit; d++) { if (d === sol[i] || l.cells.some((c) => c !== i && see(c, i) && sol[c] === d) || [...g.given].some((x, c) => +x === d && see(c, i))) continue; const k = l.cells.indexOf(i), s = l.cells.map((c) => (c === i ? d : sol[c])); if (v === 'thermo' ? (k && s[k - 1] >= d) || (k < s.length - 1 && s[k + 1] <= d) : true) hit = { l, i, d }; }
+        assert.ok(hit); const { l, i, d } = hit;
+        for (const c of l.cells) if (c !== i) { await at(c).tap(); await key(sol[c]).tap(); assert.doesNotMatch(await at(c).getAttribute('class'), /bad/); }
+        await at(i).tap(); await key(d).tap(); assert.match(await at(i).getAttribute('class'), /bad/); assert.ok(await page.locator('.cell.bad').count() > 1); await shot(`lines-${v}-wrong`);
+        await act('hint').tap(); assert.match(await page.locator('#hintbox h2').textContent(), /Why not/); while (await act('sceneNext').count()) await act('sceneNext').tap(); assert.match(await page.locator('#hintbox p').textContent(), v === 'thermo' ? /^On this thermometer, .* at (least|most) \d/ : /arrow/); await shot(`lines-${v}-why`); await act('hintApply').tap(); assert.equal(await page.locator('.cell.bad').count(), 0); });
+      await step(`${v}: hints show the line they use, and it can be finished`, async () => {
+        let lit = 0; for (let k = 0; k < 40 && lit < 2; k++) { await act('hint').tap(); await act('hintMore').tap(); for (;;) { if (await page.locator('.line.hot').count()) { if (!lit) { await page.waitForTimeout(300); await shot(`lines-${v}-hint`); } lit++; } if (!await act('sceneNext').count()) break; await act('sceneNext').tap(); } await act('hintApply').tap(); }
+        assert.ok(lit); const now = await game(); assert.deepEqual(now.lines, g.lines); for (const i of empties(now)) if (!now.values[i]) { await at(i).click(); await page.keyboard.press(now.solution[i]); if (await page.locator('.result').count()) break; } await page.locator('.result').waitFor(); });
+      await step(`${v}: a replay keeps its lines`, async () => { await act('replay').tap(); await page.locator('#film').waitFor(); assert.equal(await page.locator('.under .line').count(), g.lines.length); await act('leave').tap(); await page.evaluate(() => { navigator.share = async (x) => { window.shared = x; }; }); });
+      await step(`${v}: a shared link brings the same puzzle, and a tampered one is refused`, async () => {
+        await act('shareResult').tap(); const link = (await page.evaluate(() => window.shared)).text.match(/http\S+$/)[0]; assert.match(link, /&l=[\d.]+/);
+        await page.goto('about:blank'); await page.goto(link); await page.locator('#yes').tap(); const x = await game(); assert.deepEqual(x.lines, g.lines); assert.equal(x.given, g.given); assert.equal(x.variant, v); assert.equal(await page.locator('.under .line').count(), g.lines.length);
+        for (const bad of [link.replace(/&l=[\d.]+/, ''), link.replace(/&l=[\d.]+/, '&l=4022.4122'), link.replace(/&l=[\d.]+/, '&l=<b>'), link.replace(/&l=[\d.]+/, '&l=4022')]) { await page.goto('about:blank'); await page.goto(bad); await page.locator('#toast.on').waitFor(); assert.equal(await page.locator('#board').count(), 0); } });
+      await step(`${v}: the daily is the same one each time`, async () => { await page.locator(`[data-act=variant][data-v=${v}]`).tap(); await page.locator('[data-act=daily]').tap(); assert.equal(await page.locator('#sheet [data-act=pickDiff]').count(), 5); await page.waitForTimeout(300); if (v === 'thermo') await shot('lines-daily'); await page.locator('#sheet [data-act=pickDiff][data-d=hard]').tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); const a = await game(); assert.equal(a.kind, 'daily'); assert.ok(a.lines.length); await act('leave').tap(); await page.evaluate(() => { localStorage['9x9:games'] = '[]'; localStorage.removeItem('9x9:pool'); }); await page.reload(); await page.locator('[data-act=daily]').tap(); await page.locator('#sheet [data-act=pickDiff][data-d=hard]').tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); const b = await game(); assert.equal(b.given, a.given); assert.deepEqual(b.lines, a.lines); await act('leave').tap(); });
+    }
+    await step('Learn describes both and shows their techniques', async () => {
+      await page.locator('#tabs [data-v=learn]').tap(); for (const k of ['thermoLimits', 'thermoPair', 'arrowTotals', 'arrowHome']) { await page.locator(`[data-act=watch][data-k=${k}]`).tap(); assert.ok(await page.locator('.line.hot').count()); while (await act('sceneNext').count()) await act('sceneNext').tap(); await page.waitForTimeout(300); await shot(`lines-w-${k}`); await act('leave').tap(); }
+      await page.locator('[data-act=practise][data-k=thermoHome]').tap(); await page.locator('.tools').waitFor(); assert.ok(await page.locator('.under .line').count()); await act('leave').tap(); });
+    await step('Stats and typing a puzzle in cope with the new types', async () => { await page.setViewportSize({ width: 320, height: 568 }); await page.locator('#tabs [data-v=stats]').tap(); await page.locator('[data-act=statVariant][data-v=arrow]').tap(); assert.equal(await page.locator('tbody tr').count(), 5); await shot('lines-stats'); await page.locator('#tabs [data-v=home]').tap(); await act('create').tap(); assert.equal(await page.locator('[data-act=draftVariant]').count(), 4); });
   },
 };
 const only = process.argv[3]?.split(','); // run some groups: node tests/ui.mjs "" tour,scan

@@ -59,6 +59,17 @@ Object.assign(TIPS, {
   cageLocked: 'If every way of filling a cage uses a certain number, it can’t appear in any cell that sees all its spots.',
   rule45Far: 'The rule of 45 again, over up to four rows or columns, when it leaves two or three cells with a known total.',
 });
+Object.assign(TIPS, {
+  thermoNext: 'The numbers already on a thermometer can pin down the ones between them. Between a 4 and a 6 there’s only room for a 5.',
+  thermoLimits: 'Go up from the bulb with the lowest number each cell can take, then down from the tip with the highest. Anything outside those limits can go.',
+  thermoHome: 'If a number’s only spots in a row, column or box are all on one thermometer, the rest of that thermometer has to leave room for it.',
+  thermoPair: 'When two thermometers run past each other, a number on one can leave the other with nothing that works. That number can go.',
+  arrowLast: 'When an arrow has one empty cell, it’s just a sum. Add up the shaft to get the circle, or take what’s there from the circle.',
+  arrowTotals: 'The circle is never more than 9, so only a few sums work. Any number that isn’t part of one can go.',
+  arrowHome: 'If a number’s only spots in a row, column or box are all on one arrow, the sum has to include it.',
+  arrowLocked: 'If every way of adding up an arrow uses a certain number, it can’t appear in any cell that sees all its spots.',
+  arrowPair: 'When two arrows run past each other, a number on one can leave the other with no sum that works. That number can go.',
+});
 export const NO_PRACTICE = ['hiddenQuad', 'jellyfish', 'nakedQuad'];
 
 export const BADGES = [
