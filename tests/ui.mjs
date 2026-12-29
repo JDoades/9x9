@@ -211,7 +211,7 @@ const groups = {
       await act('daily').tap(); assert.match(await page.locator('#sheet').textContent(), /2 of 3 so far/); await shot('rewards-hat-line'); await act('closeSheet').tap();
       await fill(await daily('medium')); await page.waitForTimeout(3900); await shot('rewards-hats'); await page.locator('.result').waitFor(); await page.waitForTimeout(800); await shot('rewards-hat');
       assert.match(await page.locator('.result').textContent(), /Hat-trick!.*Star confetti unlocked/s); await act('shareHat').tap(); const text = await shared();
-      assert.match(text, /^9×9 Hat-trick 🎩 .+\nEasy 1:40, Medium \d+:\d\d, Hard 15:00\n🔥 11\n\n(🟩{3} .{3} 🟩{3}\n){3}\nhttp.*#daily$/u); await act('quit').tap();
+      assert.match(text, /^9×9 Hat-trick 🎩 .+\nEasy 1:40, Medium \d+:\d\d, Hard 15:00\n🔥 11\n\n(🟩{3} .{3} 🟩{3}\n){3}\nhttp.*#daily=\d{4}-\d\d-\d\d\.all\.classic123$/u); await act('quit').tap();
       await act('daily').tap(); await act('shareHat').tap(); assert.equal(await shared(), text); await act('closeSheet').tap();
     });
     await step('trophies and unlocks are on the Stats page', async () => {
@@ -241,7 +241,7 @@ const groups = {
     });
     await step('beating it has its own ending, badge and share', async () => {
       await fill(g); await page.locator('.foe').waitFor(); await page.waitForTimeout(1500); await shot('boss-fight'); await page.locator('.result').waitFor(); assert.equal(await page.locator('.foe, .shot').count(), 0); await page.waitForTimeout(700); await shot('boss-result');
-      assert.match(await page.locator('.result').textContent(), /beaten.*Ghost confetti unlocked.*Giant slayer/s); await mock(); await act('shareResult').tap(); const t = await page.evaluate(() => window.shared.text); assert.match(t, /^9×9 Weekly Boss, .+\n.+ beaten in \d+:\d\d\n.+\n\n(.{3}\n){3}\nhttp.*#boss$/u);
+      assert.match(await page.locator('.result').textContent(), /beaten.*Ghost confetti unlocked.*Giant slayer/s); await mock(); await act('shareResult').tap(); const t = await page.evaluate(() => window.shared.text); assert.match(t, /^9×9 Weekly Boss, .+\n.+ beaten in \d+:\d\d\n.+\n\n(.{3}\n){3}\nhttp.*#boss=\d{4}-\d\d-\d\d$/u);
       await act('quit').tap(); assert.match(await act('boss').textContent(), /Beaten in/); await page.reload(); await mock(); await act('boss').tap(); await page.locator('.result').waitFor(); await act('shareBoss').tap(); assert.equal(await page.evaluate(() => window.shared.text), t); await act('closeSheet').tap();
       await page.goto(page.url().split('#')[0] + '#boss'); await page.locator('.result').waitFor(); await act('bossAgain').tap(); await page.locator('#board').waitFor({ timeout: 30000 }); assert.equal((await game()).given, g.given); await act('leave').tap(); assert.match(await act('boss').textContent(), /Beaten in/);
     });
@@ -529,6 +529,35 @@ const groups = {
       await page.evaluate(() => { const [x] = JSON.parse(localStorage['9x9:games']); delete x.lesson; x.tour = 3; localStorage['9x9:games'] = JSON.stringify([x]); localStorage['9x9:prefs'] = JSON.stringify({ variant: 'classic', toured: true }); }); await page.reload();
       await page.locator('.continue').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); assert.equal(await page.locator('.tool:visible').count(), 7); await act('leave').tap(); await act('tour').tap(); assert.equal(await n(), '1 of 9'); });
     await step('it can be skipped, and restarted', async () => { await act('tourEnd').tap(); assert.equal(await page.locator('#guide:visible').count(), 0); await act('menu').tap(); await act('askRestart').tap(); await page.locator('#yes').tap(); assert.equal(await n(), '1 of 9'); await act('leave').tap(); await page.locator('#tabs [data-v=learn]').tap(); assert.equal(await page.locator('[data-act=tour]').count(), 10); await shot('learn-page'); });
+  },
+  links: async ({ page, act, daily, start, game, fill, shot, step }) => {
+    // Shares it, wipes the phone, then opens the link as a friend would.
+    const mock = () => page.evaluate(() => { window.shared = null; navigator.share = async (x) => { window.shared = x; }; });
+    const link = async (name) => { await mock(); await act(name).first().tap(); const { text, url: link = '' } = await page.evaluate(() => window.shared); return `${text} ${link}`.trim().match(/http\S+$/)[0]; };
+    const friend = async (to) => { await page.evaluate(() => { localStorage.clear(); localStorage['9x9:installAsked'] = Date.now(); }); await page.goto('about:blank'); await page.goto(to); };
+    const same = (a, b) => assert.deepEqual([b.given, b.variant, b.solution, b.date], [a.given, a.variant, a.solution, a.date]);
+    const board = async () => { await page.locator('#board').waitFor({ timeout: 40000 }); return game(); }, day = (n) => page.evaluate((n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, n);
+    const put = (k, v) => page.evaluate(([k, v]) => { localStorage[`9x9:${k}`] = JSON.stringify(v); }, [k, v]), done = { t: 100, on: true, m: 0, h: 0, p: 0, marks: new Array(9).fill(0) }, home = page.url().split('#')[0];
+    await step('an emoji hat-trick opens those three emoji dailies', async () => {
+      const k = await day(0); await put('daily', { [k]: { 'emoji:easy': done, 'emoji:medium': done, 'emoji:hard': done } }); await put('prefs', { variant: 'emoji' }); await page.reload(); await act('daily').tap();
+      const to = await link('shareHat'); assert.match(to, /\.all\.emoji123$/); await friend(to); const rows = page.locator('[data-act=playLinked]'); await rows.first().waitFor(); assert.deepEqual(await rows.locator('strong').allTextContents(), ['Easy Emoji', 'Medium Emoji', 'Hard Emoji']); await page.waitForTimeout(400); await shot('links-hat');
+      await rows.nth(1).tap(); const g = await board(); assert.deepEqual([g.kind, g.date, g.variant, g.diff], ['daily', k, 'emoji', 'medium']); await act('leave').tap(); });
+    await step('a day of different types opens exactly those, on that day', async () => {
+      const k = await day(3); await put('daily', { [k]: { 'classic:evil': done, 'six:easy': done, 'thermo:hard': done } }); await page.reload(); await page.locator('#tabs [data-v=daily]').tap(); const cell = page.locator(`[data-act=pickDay][data-k="${k}"]`); if (!(await cell.count())) await act('month').tap(); await cell.first().tap();
+      const to = await link('shareDay'); await friend(to); assert.deepEqual(await page.locator('[data-act=playLinked] strong').allTextContents(), ['Evil', 'Hard Thermo', 'Easy 6×6']); await page.locator('[data-act=playLinked]').nth(2).tap(); const g = await board(); assert.deepEqual([g.date, g.variant, g.diff], [k, 'six', 'easy']); await act('leave').tap(); });
+    await step('one daily opens that daily, finished or not', async () => {
+      await friend(home); const a = await daily('easy'); await act('menu').tap(); const half = await link('sharePuzzle'); await fill(a); await page.locator('.result').waitFor(); const to = await link('shareResult'); assert.equal(half, to); await friend(to); same(a, await board()); await act('leave').tap(); });
+    await step('last week’s boss is still last week’s boss', async () => {
+      const k = await page.evaluate(() => { const d = new Date(); d.setDate(d.getDate() - d.getDay() - 7); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+      await friend(`${home}#boss=${k}`); const a = await board(); assert.deepEqual([a.kind, a.date], ['boss', k]); await fill(a); await page.locator('.result').waitFor({ timeout: 20000 }); const to = await link('shareResult'); assert.ok(to.endsWith(`#boss=${k}`)); await act('quit').tap(); await page.locator('#tabs [data-v=stats]').tap(); assert.equal(await link('shareRecord'), to); await friend(to); same(a, await board()); await act('leave').tap(); });
+    for (const v of ['classic', 'diagonal', 'hyper', 'killer', 'thermo', 'arrow', 'six', 'letters', 'emoji']) await step(`${v}: a result, the reply, and one from Stats all open the same puzzle`, async () => {
+      await friend(home); const a = await start('easy', v); await fill(a); await page.locator('.result').waitFor(); const first = await link('shareResult'); await act('quit').tap();
+      await put('replays', []); await page.reload(); await page.locator('#tabs [data-v=stats]').tap(); const old = await link('shareRecord'); assert.equal(old.replace(/\.\d{18}$/, ''), first.replace(/\.\d{18}$/, ''));
+      await friend(first); await page.locator('#yes').tap(); const b = await board(); same(a, b); await fill(b); await page.locator('.result').waitFor(); const reply = await link('shareResult');
+      await friend(reply); await page.locator('#yes').tap(); same(a, await board()); await act('leave').tap(); });
+    await step('the first lesson, and links that make no sense', async () => {
+      await friend(`${home}#learn=rules`); assert.equal((await board()).lesson, 'rules'); await act('leave').tap();
+      for (const bad of ['daily=2026-01-05.all', 'daily=2026-01-05.all.nope12-six9', 'daily=2026-02-31.easy', 'daily=2026-01-05.easy.constructor']) { await friend(`${home}#${bad}`); await page.locator('#tabs').waitFor(); assert.equal(await page.locator('[data-act=playLinked]').count(), 0); } });
   },
   lessons: async ({ page, act, at, key, game, fill, shot, step }) => {
     const { LESSONS } = await import('../js/tour.js'), says = () => page.locator('#guide p').textContent();
