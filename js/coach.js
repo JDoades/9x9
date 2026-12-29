@@ -20,7 +20,7 @@ export function boardAt(game, n) {
 
 /** The longest pauses, each with the easiest move that was there to be found. */
 export function stuckMoments(game, count = 3) {
-  const { log } = game, topo = topology(game.variant, game.cages), gaps = [];
+  const { log } = game, topo = topology(game.variant, game.cages, game.lines), gaps = [];
   for (let k = 1; k < log.length; k++) if (log[k][3] !== 2) gaps.push({ at: k, wait: log[k][0] - log[k - 1][0] });
   if (gaps.length < 5) return [];
   const usual = gaps.map((x) => x.wait).sort((a, b) => a - b)[gaps.length >> 1];

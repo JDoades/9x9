@@ -91,6 +91,7 @@ small { font-size: .82rem; color: var(--soft); font-weight: 400; }
 .seg button { flex: 1; min-height: 2.5rem; border-radius: .6rem; text-align: center; font-weight: 600; font-size: .92rem; color: var(--soft); padding: 0 .3rem; }
 /* Up to four types to a row, however small the phone. */
 .seg.many { flex-wrap: wrap; row-gap: .2rem; } .seg.many button { flex: 1 1 22%; padding: 0 .1rem; font-size: clamp(.78rem, 3.9vw, .92rem); }
+.seg.many.by3 button { flex-basis: 30%; }
 .packs { margin-top: .6rem; flex-wrap: wrap; row-gap: .2rem; } .packs button { flex: 1 1 30%; } .seg [data-act=locked] { opacity: .7; } .seg .ic { width: .95rem; height: .95rem; margin-right: .25rem; vertical-align: -.12em; } .packs + .hintline { font-size: min(1.25rem, 5.4vw); letter-spacing: .15em; text-align: center; white-space: nowrap; margin: .6rem 0; }
 .seg [aria-pressed=true] { background: var(--raise); color: var(--ink); box-shadow: 0 1px 2px #0002; }
 [data-theme=night] .seg [aria-pressed=true], [data-theme=black] .seg [aria-pressed=true] { background: var(--line); }
@@ -128,8 +129,24 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .board-wrap { position: relative; width: var(--size); height: var(--size); flex: none; }
 .board { width: 100%; height: 100%; display: grid; grid-template-rows: repeat(var(--n), 1fr); background: var(--board); border-radius: .5rem; overflow: hidden; touch-action: none; position: relative; cursor: pointer; box-shadow: 0 0 0 2px var(--rule); }
 .board > div { display: grid; grid-template-columns: repeat(var(--n), 1fr); min-height: 0; }
-.board.hide .cell, .board.hide :is(.link, .cage, .sum) { visibility: hidden; }
+.board.hide .cell, .board.hide :is(.link, .cage, .sum, .line) { visibility: hidden; }
 .cell { container-type: size; position: relative; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); min-width: 0; min-height: 0; padding: 6%; background: var(--under, var(--board)); }
+/* Thermometers and arrows are drawn under see-through cells, so numbers, notes and highlights all sit on top. */
+[data-v=thermo], [data-v=arrow] { --base: transparent; isolation: isolate; }
+.cell:where([data-v=thermo] *, [data-v=arrow] *) { --under: transparent; }
+:is([data-v=thermo], [data-v=arrow]) .cell:is(.c1, .c2, .c3, .c4, .c5, .c6, .c7, .c8) { mix-blend-mode: multiply; }
+:is([data-theme=night], [data-theme=black]) :is([data-v=thermo], [data-v=arrow]) .cell:is(.c1, .c2, .c3, .c4, .c5, .c6, .c7, .c8) { mix-blend-mode: screen; }
+.under { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; --draw: color-mix(in oklab, var(--ink) 17%, var(--board)); }
+:is([data-theme=night], [data-theme=black]) .under { --draw: color-mix(in oklab, var(--ink) 27%, var(--board)); }
+[data-theme=black] .under { --draw: color-mix(in oklab, var(--ink) 36%, var(--board)); }
+.under .hot { --draw: color-mix(in oklab, var(--pen) 34%, var(--board)); }
+.under path { fill: none; stroke: var(--draw); stroke-linecap: round; stroke-linejoin: round; }
+.thermo path { stroke-width: .3; } .thermo circle { fill: var(--draw); } .arrow :is(path, circle) { fill: none; stroke: color-mix(in oklab, var(--draw) 60%, var(--soft)); stroke-width: .055; } .arrow.hot :is(path, circle) { stroke: color-mix(in oklab, var(--pen) 62%, var(--board)); stroke-width: .08; }
+/* A thin outline keeps a number clear of the line behind it. */
+:is([data-v=thermo], [data-v=arrow]) .cell i:not(.k, .koff, .x, .own) { color: color-mix(in oklab, var(--ink) 75%, var(--soft)); }
+[data-v=arrow] .cell i:not(.k, .koff, .x), [data-v=arrow] .cell:not(.src) b { text-shadow: 1px 0 var(--board), -1px 0 var(--board), 0 1px var(--board), 0 -1px var(--board), 0 0 3px var(--board); }
+/* Notes sit a little closer together, inside the circle. */
+[data-v=arrow] .cell { padding: 13%; } [data-v=arrow] .cell i { font-size: 26cqw; }
 [data-v=six] .cell { grid-template-rows: repeat(2, 1fr); --digit: 58cqw; }
 /* Killer digits and notes sit lower, clear of the cage total. */
 [data-v=killer] .cell { padding: 27% 9% 5%; } [data-v=killer] .cell i { font-size: 24cqw; } [data-v=killer] .cell b { font-size: calc(var(--digit) * .86); margin-top: -7%; }
@@ -147,8 +164,8 @@ ul.recent, .badges { list-style: none; padding: 0; } .recent li { display: flex;
 .cell.same { background: color-mix(in oklab, var(--pen) 28%, var(--under, var(--board))); }
 .cell.sel { background: color-mix(in oklab, var(--pen) 24%, var(--under, var(--board))); box-shadow: inset 0 0 0 2.5px var(--pen); }
 .noting .cell.sel { box-shadow: none; outline: 2.5px dashed var(--pen); outline-offset: -3px; }
-.cell.focus { background: color-mix(in oklab, var(--pen) 26%, var(--board)); } .cell.focus2 { background: color-mix(in oklab, #e0a100 38%, var(--board)); }
-.cell.cut:not(.focus, .focus2) { background: color-mix(in oklab, var(--bad) 13%, var(--board)); }
+.cell.focus { background: color-mix(in oklab, var(--pen) 26%, var(--base, var(--board))); } .cell.focus2 { background: color-mix(in oklab, #e0a100 38%, var(--base, var(--board))); }
+.cell.cut:not(.focus, .focus2) { background: color-mix(in oklab, var(--bad) 13%, var(--base, var(--board))); }
 .cell.bad { background: color-mix(in oklab, var(--bad) 20%, var(--under, var(--board))); } .cell.bad:not(.given) b { color: var(--bad); text-decoration: underline; text-decoration-thickness: .07em; text-underline-offset: .1em; }
 .create .cell.bad b { color: var(--bad); }
 .cell .ghost { animation: land .35s cubic-bezier(.2, 1.4, .4, 1) backwards; } @keyframes land { from { transform: scale(.2); opacity: 0; } }

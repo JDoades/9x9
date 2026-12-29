@@ -35,9 +35,9 @@ export const hop = (els, cells) => cells.forEach((i, k) => digitOf(els[i])?.anim
  */
 export function deal(board, els, cells, vals, grand) {
   if (!grand) { board.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' }); return 0; }
-  const given = cells.filter((i) => vals[i]), cages = [...board.querySelectorAll('.cage, .sum')];
+  const given = cells.filter((i) => vals[i]), cages = [...board.querySelectorAll('.cage, .sum, .line')];
   board.parentNode.animate([{ transform: 'scale(.9)', opacity: 0 }, { transform: 'scale(1.015)', opacity: 1, offset: 0.7 }, { transform: 'none' }], { duration: 420, easing: 'ease-out' });
-  // Killer starts nearly empty, so there the cages are what's set out.
+  // Killer starts nearly empty, so there the cages are what's set out. Thermo and Arrow do the same with their lines.
   const each = Math.min(45, 1000 / (cages.length || 1));
   cages.forEach((c, k) => c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 260 + (k >> 1) * each * 2, fill: 'backwards' }));
   const start = 320 + (cages.length ? cages.length * each * 0.6 : 0), gap = Math.min(70, 1500 / (given.length || 1));

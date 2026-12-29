@@ -30,13 +30,13 @@ try {
   await page.goto(url);
   // An empty pool forces every puzzle to be made now, in the worker.
   let made = 0;
-  for (const v of ['classic', 'diagonal', 'hyper', 'killer', 'six']) for (const { id: d } of levelsFor(v)) {
+  for (const v of ['classic', 'diagonal', 'hyper', 'killer', 'thermo', 'arrow', 'six']) for (const { id: d } of levelsFor(v)) {
     made++;
     await page.locator(`[data-act=variant][data-v=${v}]`).tap();
     await page.evaluate(() => localStorage.removeItem('9x9:pool'));
     await page.locator(`[data-act=newGame][data-d=${d}]`).tap(); await page.locator('#board').waitFor(); await page.locator('[data-act=leave]').tap();
   }
-  assert.equal(made, 30);
+  assert.equal(made, 40);
   console.log(`ok   ${made} new puzzles made`);
   await page.locator('[data-act=variant][data-v=classic]').tap();
   const daily = async (d) => { await page.locator('[data-act=daily]').tap(); await page.locator(`[data-act=pickDiff][data-d=${d}]`).tap(); await page.locator('[data-act=playPick]').tap(); await page.locator('#board').waitFor(); };

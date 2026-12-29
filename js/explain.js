@@ -2,6 +2,7 @@
 // Pure data: app.js draws the scenes, and tests can check them without a page.
 import { bit, digitsOf, follow, makeState } from './engine.js';
 import { cageState, fits } from './cages.js';
+import { lineName, lineRoom, whyNot } from './lines.js';
 import { sym, an } from './symbols.js';
 
 const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
@@ -15,7 +16,7 @@ const sentences = (s) => s.match(/[^.]+\./g).map((x) => upper(x.trim()));
  *   beams    [{ unit, at } | { from, to }]      fresh          how many beams are new
  *   notes    { cell: mask } to show             key, struck    { cell: mask } within them
  *   links    how many chain nodes to draw       now            cell being talked about
- *   cages    [cage] to outline and shade
+ *   cages    [cage] to outline and shade       lines          [line] likewise, for Thermo and Arrow
  *   ghosts   [[cell, digit]]                    bad            cells that break
  */
 export function explain(step, vals, cand, topo) {
@@ -62,8 +63,14 @@ export function explain(step, vals, cand, topo) {
       blocked = [...blocked, ...caged]; left = left.filter((c) => !caged.includes(c));
       scene(`${sym(d)} doesn’t fit in ${caged.length === 1 ? 'this cage' : 'these cages'}, going by ${caged.length === 1 ? 'its total' : 'their totals'} and what’s inside.`, { blocked, cages: [...new Set(caged.map((c) => topo.cageOf[c]))] });
     }
+    const lined = left.filter((c) => topo.lines && !(lineRoom(c, vals, topo) & bit(d)));
+    if (lined.length) {
+      const lines = [...new Set(lined.map((c) => topo.lineOf[c]))], name = lineName(lines[0]);
+      blocked = [...blocked, ...lined]; left = left.filter((c) => !lined.includes(c));
+      scene(lined.length === 1 ? whyNot(lined[0], bit(d), vals, topo) : `${sym(d)} doesn’t fit in these cells, going by ${lines.length === 1 ? `the ${name} they’re on` : `the ${name}s they’re on`}.`, { blocked, cages: [], lines, now: lined.length === 1 ? lined[0] : null });
+    }
     if (left.length) scene(`${sym(d)} was crossed off ${left.length === 1 ? 'this cell' : 'these cells'} earlier.`, { blocked: [...blocked, ...left] });
-    scene(`One cell is left, so that’s where the ${sym(d)} goes.`, { cages: [], focus: [target], ghosts: [[target, d]] });
+    scene(`One cell is left, so that’s where the ${sym(d)} goes.`, { cages: [], lines: [], focus: [target], ghosts: [[target, d]] });
     return scenes;
   }
 
@@ -86,21 +93,27 @@ export function explain(step, vals, cand, topo) {
       gone |= tight;
       scene(`${used ? 'The rest of this cage' : 'This cage'} has to make ${sum} from ${open.length} cells, so ${list(digitsOf(tight).map(sym))} can’t fit.`, { beams: [], src: [], cages: [topo.cageOf[i]], struck: { [i]: gone } });
     }
+    const offLine = topo.lines ? topo.all & ~gone & ~lineRoom(i, vals, topo) : 0;
+    if (offLine) {
+      scene(whyNot(i, offLine, vals, topo), { beams: [], src: topo.lineOf[i].cells.filter((c) => vals[c]), lines: [topo.lineOf[i]], struck: { [i]: gone |= offLine } });
+    }
     const rest = topo.all & ~gone & ~bit(d);
-    if (rest) scene(`${list(digitsOf(rest).map(sym))} ${digitsOf(rest).length === 1 ? 'was' : 'were'} crossed off earlier.`, { beams: [], src: [], struck: { [i]: gone | rest } });
-    scene(`Only ${sym(d)} is left.`, { cages: [], beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
+    if (rest) scene(`${list(digitsOf(rest).map(sym))} ${digitsOf(rest).length === 1 ? 'was' : 'were'} crossed off earlier.`, { lines: [], beams: [], src: [], struck: { [i]: gone | rest } });
+    scene(`Only ${sym(d)} is left.`, { cages: [], lines: [], beams: [], src: [], notes: {}, struck: {}, ghosts: [[i, d]] });
     return scenes;
   }
 
-  if (step.say) { // Killer rules bring their own words
+  if (step.say) { // Killer, Thermo and Arrow rules bring their own words
     const [first, ...more] = step.say, cut = {}, notes = {};
     for (const e of step.elim) cut[e.i] = (cut[e.i] || 0) | bit(e.d);
-    for (const c of [...step.cells, ...Object.keys(cut).map(Number)]) notes[c] = cand[c];
+    for (const c of [...step.cells, ...(step.line2?.cells || []).filter((x) => !vals[x]), ...Object.keys(cut).map(Number)]) notes[c] = cand[c];
     const finish = place ? { ghosts: [[place.i, place.d]], focus: [place.i], src: [] } : { notes, struck: cut, focus: step.cells };
-    if (step.cage) {
-      if (!more.length) scene('Look at this cage.', { cages: [step.cage] });
-      scene(first, { cages: [step.cage], ...(place ? {} : { notes, focus: step.cells }), ...(more.length ? {} : finish) });
-      more.forEach((say, k) => scene(say, k === more.length - 1 ? finish : { src: step.cage.cells.filter((c) => vals[c]) }));
+    const shape = step.cage || step.line;
+    if (shape) {
+      const show = step.cage ? { cages: [step.cage] } : { lines: [step.line, step.line2].filter(Boolean), tint: step.units.flatMap((u) => units[u].cells) };
+      if (!more.length) scene('Look at this cage.', show);
+      scene(first, { ...show, ...(place ? {} : { notes, focus: step.cells }), ...(more.length ? {} : finish) });
+      more.forEach((say, k) => scene(say, k === more.length - 1 ? finish : { src: shape.cells.filter((c) => vals[c]), ...(step.line ? { focus: [place.i] } : {}) }));
     } else {
       scene(first, { tint: step.units.flatMap((u) => units[u].cells) });
       more.forEach((say, k) => scene(say, k === more.length - 1 ? finish : { cages: step.inside }));
@@ -193,6 +206,12 @@ export function explainWrong(i, d, vals, removed, topo) {
         : `With ${sym(d)} here, the other ${others === 1 ? 'cell' : `${others} cells`} would have to make ${sum - d}, and there’s no way to do that.`);
       return scenes;
     }
+  }
+  if (topo.lines && !(lineRoom(i, vals, topo) & bit(d))) {
+    const line = topo.lineOf[i];
+    scene(line.type === 'thermo' ? 'Numbers climb along a thermometer, starting from the bulb.' : 'The numbers along an arrow add up to the one in its circle.', { lines: [line], src: line.cells.filter((c) => vals[c]) });
+    scene(whyNot(i, bit(d), vals, topo));
+    return scenes;
   }
   const st = makeState(vals, topo, removed);
   const t = follow(st, topo, i, d) || follow(st, topo, i, d, 90, 3) || follow(st, topo, i, d, 90, 5);

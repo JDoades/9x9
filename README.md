@@ -4,12 +4,12 @@ A sudoku app for phones that installs to the home screen and works offline. Plai
 
 ## What's in it
 
-- Classic, Diagonal, Hyper, Killer, 6×6, Letters and Emoji, with a daily puzzle at every difficulty of each. The first game of a kind each day is its daily.
+- Classic, Diagonal, Hyper, Killer, Thermo, Arrow, 6×6, Letters and Emoji, with a daily puzzle at every difficulty of each. The first game of a kind each day is its daily.
 - Hints that start with a free nudge and end with the move played out on the board. "Why?" does the same for a wrong number.
 - Letters and Emoji follow the classic rules, with A to I or one of three emoji sets instead of numbers.
 - Possibles for the selected cell or the whole board, notes, colours, and a choice of when mistakes show.
 - A replay of each finished game that stops where you got stuck.
-- A worked example of all 31 techniques, practice for most of them, and suggestions based on the hints you've needed.
+- A worked example of all 40 techniques, practice for most of them, and suggestions based on the hints you've needed.
 - A new boss every Sunday, monthly trophies, streak savers, hat-tricks, and looks to unlock with them.
 - A ghost of your best game to race, or of a friend's when they challenge you.
 - Your year in sudoku, as a picture to share.
@@ -30,6 +30,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 | --- | --- |
 | `js/engine.js` | Solver, generator, technique-based grading and hints |
 | `js/cages.js` | Killer cages: making them, their totals, their techniques |
+| `js/lines.js` | Thermometers and arrows: making them, drawing them, their techniques |
 | `js/bits.js` | Small helpers the engine files share |
 | `js/symbols.js` | Letters and emoji: how 1 to 9 look, and what hints call them |
 | `js/explain.js` | Breaks a hint, or a wrong number, into animated steps |
@@ -50,7 +51,7 @@ Raise the number in `js/version.js`, say what's new, then run `npm run stamp`. P
 
 Difficulty comes from the hardest technique a puzzle needs, not from how many numbers are filled in. Changing the generator or the technique order changes which puzzle each daily date produces, and a test fails if that happens.
 
-If you change a technique or how it's explained, run `node scripts/examples.mjs` to pick the worked examples again. It takes about a minute.
+If you change a technique or how it's explained, run `node scripts/examples.mjs` to pick the worked examples again. It takes about a minute. If only Thermo or Arrow changed, add `lines` to the end and the other examples stay as they are.
 
 The digit reader is a small neural network trained on printed digits drawn from free fonts, then blurred, tilted and shaded. It runs on the phone, and photos never leave it. It expects printed numbers, not handwriting.
 
